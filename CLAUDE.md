@@ -121,7 +121,7 @@ Mirrors `llm_backend/engine.py` (ABC + factory) but SYNC httpx (runs in the scre
 ### Health Check (`shared/zmq_utils.py` — `HealthChecker`)
 Each backend runs a daemon thread listening on a dedicated health port. Frontend pings all backends every `heartbeat_interval_s`. On timeout → `on_dead` callback; on recovery → `on_alive`. REQ socket errors trigger automatic socket recreation (REQ strict send/recv alternation means a timeout corrupts the socket state).
 
-### Backend Lifecycle (`frontend/main.py` — `ProcessManager`)
+### Backend Lifecycle (`frontend/process_manager.py` — `ProcessManager`)
 Frontend spawns backends as subprocesses via `subprocess.Popen(["python", "-m", f"{module}.main"])`. Set `LIVE2DPET_EXTERNAL_BACKENDS=1` to manage backends externally (e.g., separate console windows via `start_pet.bat`). Clean shutdown: ZMQ SHUTDOWN message → process.terminate() → process.wait(5s) → process.kill().
 
 ## Testing Notes
