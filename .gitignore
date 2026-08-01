@@ -1,0 +1,41 @@
+# ── Python ──
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# ── Test ──
+.pytest_cache/
+
+# ── Build / distribution (build_release.py 输出) ──
+dist/
+build/
+*.whl
+*.zip
+
+# ── Runtime data & logs ──
+logs/
+debug_audio/
+*.log
+
+# ── Portable Python runtime（scripts/setup_portable_python.ps1 生成）──
+runtime/
+
+# ── Local environment & secrets（API key 请用 LIVE2DPET_* 环境变量）──
+.env
+.env.*
+
+# ── Claude Code 本地设置（含机器专属路径，不入库）──
+.claude/settings.local.json
+
+# ── Windows 快捷方式 ──
+*.lnk
+
+# ── Live2D 模型（自行下载，见 frontend/models/README_ENG.md）──
+frontend/models/*
+!frontend/models/README_ENG.md
+
+.claude/
+.nezha/
+

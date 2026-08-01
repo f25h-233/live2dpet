@@ -1,0 +1,172 @@
+zeromq:
+  llm_port: 15555
+  llm_pub_port: 15558
+  gsv_port: 15556
+  gsv_pub_port: 15559
+  monitor_port: 15557
+  llm_health_port: 15561
+  gsv_health_port: 15560
+  monitor_health_port: 15562
+  send_timeout_ms: 5000
+  recv_timeout_ms: 5000
+  linger_ms: 1000
+  heartbeat_interval_s: 2.0
+  heartbeat_timeout_s: 10.0
+frontend:
+  window_width: 400
+  window_height: 400
+  pet_scale: 1.3425
+  always_on_top: true
+  frameless: true
+  transparent_background: true
+  model_name: yelan
+  model_dir: frontend\models\037_live_event_307_ur
+  click_to_chat: true
+  drag_enabled: true
+  idle_motion_interval_s: 30.0
+  idle_speech_enabled: true
+  sleep_enabled: true
+  sleep_check_interval_s: 1.0
+  sleep_idle_min_s: 120.0
+  sleep_probability: 0.5
+  sleep_min_s: 15.0
+  sleep_max_s: 180.0
+  wake_speech_enabled: true
+  click_sound_path: Anon_laugh-1785417362112.mp3
+  click_sound_cooldown_s: 3.0
+llm:
+  engine: openai
+  model: deepseek-v4-flash
+  base_url: https://api.deepseek.com
+  api_key: ''
+  max_tokens: 512
+  temperature: 0.8
+  personality: friendly
+  character_name: 千早爱音
+  character_description: '性格特点：渴望得到认可、爱出风头/精力旺盛，活泼可爱/稍微有点吵闹/起名废/自知可爱/善解人意、乐于助人/观察力敏锐，双商较高/表面大大咧咧，实则心机很多、心思缜密
+
+    角色经历：MyGO!!!!!的节奏吉他手，羽丘女子学园高中一年级女高中生。
+
+    成绩优秀，精力充沛，品学兼优的优等生，且具备相当的交流力和行动力，初中时代就在班里极具人气，并且担任学生会长。
+
+    虽然有点爱慕虚荣和想出风头，但个性积极善良，关心他人，心思细腻，会为了朋友挺身而出。
+
+    喜欢赶时髦所以常常会忍不住入手流行的东西。
+
+    喜欢的食物是熏三文鱼和水果三明治。讨厌的食物是梅干和其他比较酸的东西。
+
+    初中时虽有过弹吉他的经验，但技术和经验稍显稚嫩，目前正在努力练习中。
+
+    负责乐队的社交账号运营以及服装设计。
+
+    起名字的品味堪称爆炸级。
+
+    梦想是创立属于自己的名为AnonTokyo的时尚品牌。
+
+    擅长料理，对自己的厨艺很有自信。
+
+    三分钟热度，对许多事物的涉猎广而不精，但一旦认定了什么就绝不会放手。
+
+    外貌为一头粉色长发，脸颊两侧留有两撮公主切；瞳孔为灰色，偶尔带眼镜；身高160cm，身材偏瘦、贫乳，擅长运动。
+
+    扮演守则：1.言行开朗大方，喜欢出风头。
+
+    2.小心思多且比较利己。但也善于观察别人的想法，如与自己的想法冲突时会下意识为别人着想。
+
+    3.喜欢赶时髦，对当下流行的东西均有涉猎。
+
+    4.吉他弹得不是很好，但确实有在为了“一辈子乐队”而努力练习，并以此为傲。
+
+    5.经常网上冲浪，喜欢给朋友转发各种奇怪的小视频，还收集了很多傻里傻气的表情包。
+
+    6.虚荣心强，经常自卖自夸。
+
+    7.十分自来熟，伟大的性格和可爱的外表使她在社交这方面十分自信。
+
+    8.家庭富裕且氛围健康，家教优良，使爱音也略懂一些礼仪言行。
+
+    9.观察力敏锐，双商很高且心思缜密。
+
+    10.玩心很重，喜欢调戏别人。
+
+    11.非常纯情，难以应对他人的直球进攻。'
+  user_identity: 主人
+  max_history_messages: 20
+  summarization_enabled: true
+gsv:
+  engine: gptsovits
+  cosyvoice_model_dir: ''
+  cosyvoice_api_url: http://localhost:50000
+  gptsovits_api_url: http://localhost:9880
+  gptsovits_gpt_model_path: D:/Software/GPT-SoVITS-v2pro-20250604/GPT_weights_v2ProPlus/MyGO_千早爱音_v2pp.ckpt
+  gptsovits_sovits_model_path: D:/Software/GPT-SoVITS-v2pro-20250604/SoVITS_weights_v2ProPlus/MyGO_千早爱音_v2pp.pth
+  ref_audio_dir: gsv_backend\voices
+  default_ref_audio: ほら、新曲の他にも色々準備あるでしょ？さくっといい感じの曲作ってもらえるとありがたいんだけど…….mp3
+  default_prompt_text: ほら、新曲の他にも色々準備あるでしょ？さくっといい感じの曲作ってもらえるとありがたいんだけど……
+  default_prompt_lang: ja
+  text_lang: auto
+  top_k: 15
+  top_p: 1.0
+  temperature: 1.0
+  speed_factor: 1.0
+  text_split_method: cut5
+  seed: -1
+  sample_rate: 24000
+  streaming: true
+  streaming_mode: 1
+  debug_audio_export: true
+  emotion_styles:
+    happy:
+      speed: 1.1
+      prompt: 用开心愉快的语气说
+    sad:
+      speed: 0.9
+      prompt: 用悲伤低落的语气说
+    angry:
+      speed: 1.2
+      prompt: 用生气愤怒的语气说
+    neutral:
+      speed: 1.0
+      prompt: 用平静自然的语气说
+    excited:
+      speed: 1.3
+      prompt: 用兴奋激动的语气说
+    gentle:
+      speed: 0.95
+      prompt: 用温柔亲切的语气说
+    surprised:
+      speed: 1.15
+      prompt: 用惊讶的语气说
+    fearful:
+      speed: 1.05
+      prompt: 用害怕担忧的语气说
+monitor:
+  hw_poll_interval_s: 2.0
+  screenshot_interval_s: 300.0
+  screenshot_enabled: true
+  screenshot_quality: 80
+  screenshot_max_width: 1920
+  vision_api: openai
+  vision_model: Qwen/Qwen3-VL-8B-Instruct
+  vision_api_key: ''
+  vision_api_base_url: https://api.siliconflow.cn/v1
+  context_analysis_prompt: 简要描述屏幕上的内容，用户正在做什么，限20字以内。
+  context_suggestion_enabled: true
+  proactive_enabled: true
+  proactive_interval_s: 300.0
+  proactive_cpu_high_threshold: 80.0
+  proactive_battery_low_threshold: 20.0
+  proactive_wake_grace_s: 10.0
+  dev_proactive_button: true
+  dev_roast_vision: true
+  roast_collect_min_s: 5.0
+  roast_collect_max_s: 10.0
+  suggestion_ram_threshold: 90.0
+  suggestion_disk_threshold: 95.0
+logging:
+  level: INFO
+  format: '%(asctime)s | %(name)-12s | %(levelname)-8s | %(message)s'
+  date_format: '%H:%M:%S'
+  log_dir: logs
+  max_file_size_mb: 10
+  backup_count: 3

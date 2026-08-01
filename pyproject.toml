@@ -1,0 +1,29 @@
+[project]
+name = "live2dpet"
+version = "4.8.15"
+description = "Live2D Desktop Pet — v4.8.15 \"Crimson Sakura\" | LLM conversation, emotion-aware TTS, and system monitoring"
+requires-python = ">=3.11"
+dependencies = [
+    "pyzmq>=26",          # ZeroMQ IPC (low-latency inter-process communication)
+    "pyside6>=6.7",       # Desktop UI framework (Qt for Python)
+    "live2d-py>=0.3",     # Live2D Cubism native SDK Python bindings
+    "psutil>=6",          # System hardware monitoring
+    "mss>=9",             # Fast screen capture
+    "pillow>=10",         # mss BGRA → downscale → JPEG encode for vision API
+    "pyyaml>=6",          # YAML config file parsing
+    "pydantic>=2",        # Data validation & settings management
+    "httpx>=0.28",        # Async/sync HTTP client (LLM + vision + TTS API calls)
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8",
+    "pytest-asyncio>=0.24",
+]
+
+[build-system]
+requires = ["setuptools>=75"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["shared*", "frontend*", "llm_backend*", "gsv_backend*", "monitor_backend*"]

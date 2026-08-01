@@ -1,0 +1,37 @@
+# ============================================================
+# Live2D Desktop Pet — Python Dependencies
+# ============================================================
+# Install:  pip install -r requirements.txt
+# Dev:      pip install -r requirements.txt[dev]
+# ============================================================
+
+# ---------- Desktop UI (PySide6 / Qt) ----------
+pyside6>=6.7                     # Qt framework: window, tray, OpenGL widget, multimedia
+PyOpenGL>=3.1                    # OpenGL bindings for Live2D rendering (via QOpenGLWidget)
+
+# ---------- Live2D Cubism Rendering ----------
+live2d-py>=0.3                   # Live2D Cubism SDK Python bindings (also pulls numpy, pillow, PyOpenGL)
+
+# ---------- Inter-Process Communication (ZeroMQ) ----------
+pyzmq>=26                        # ZeroMQ — IPC between frontend, LLM, TTS, and monitor backends
+
+# ---------- LLM Backend ----------
+httpx>=0.28                      # Async HTTP client for LLM API calls (OpenAI-compatible)
+
+# ---------- GPT-SoVITS TTS Backend ----------
+# (uses httpx — shared with LLM backend above)
+
+# ---------- Monitor Backend ----------
+psutil>=6                        # System hardware stats (CPU, memory, GPU)
+mss>=9                           # Fast screen capture for vision context
+pillow>=10                       # mss BGRA → downscale → JPEG encode for vision API
+
+# ---------- Shared Infrastructure ----------
+pydantic>=2                      # Data validation: config, IPC protocol messages
+PyYAML>=6                        # YAML config file parsing
+
+# ============================================================
+# Development / Testing (optional: pip install -r requirements.txt[dev])
+# ============================================================
+# pytest>=8
+# pytest-asyncio>=0.24
