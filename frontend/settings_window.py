@@ -426,6 +426,54 @@ def _make_form_row(label_text: str, widget: QWidget, hint: str = "") -> QHBoxLay
 
 
 # ──────────────────────────────────────────────
+# Collapsible group box
+# ──────────────────────────────────────────────
+
+class CollapsibleGroupBox(QGroupBox):
+    """QGroupBox whose title strip toggles the body collapsed/expanded.
+
+    Click the title to toggle; the title carries a ▶ (collapsed) / ▼
+    (expanded) marker. Long [DEV] groups (random sleep, edge dive) start
+    collapsed by default so the dialog stays within screen height.
+    """
+
+    def __init__(self, title: str, parent=None):
+        super().__init__(title, parent)
+        self._base_title = title
+        self._collapsed = False
+        self._update_title()
+
+    @property
+    def collapsed(self) -> bool:
+        return self._collapsed
+
+    def collapse(self) -> None:
+        """Collapse now — call AFTER the body layout has been built (hidden
+        children don't exist before then, so nothing would be hidden)."""
+        if not self._collapsed:
+            self.toggle()
+
+    def toggle(self) -> None:
+        self._collapsed = not self._collapsed
+        for child in self.findChildren(QWidget):
+            child.setVisible(not self._collapsed)
+        self._update_title()
+
+    def mousePressEvent(self, event) -> None:
+        # Only the title strip toggles — the body keeps normal behavior
+        if event.button() == Qt.LeftButton and event.position().y() <= self._title_height():
+            self.toggle()
+            return
+        super().mousePressEvent(event)
+
+    def _title_height(self) -> float:
+        return self.fontMetrics().height() + 12.0
+
+    def _update_title(self) -> None:
+        self.setTitle(f"{'▶' if self._collapsed else '▼'} {self._base_title}")
+
+
+# ──────────────────────────────────────────────
 # Settings dialog
 # ──────────────────────────────────────────────
 
@@ -982,8 +1030,8 @@ class SettingsDialog(QDialog):
         behavior_group.setLayout(behavior_form)
         layout.addWidget(behavior_group)
 
-        # ── Random sleep ([DEV]) ──
-        sleep_group = QGroupBox("随机睡眠 (Random Sleep) [DEV]")
+        # ── Random sleep ([DEV]) — collapsed by default ──
+        sleep_group = CollapsibleGroupBox("随机睡眠 (Random Sleep) [DEV]")
         sleep_form = QFormLayout()
         sleep_form.setSpacing(10)
 
@@ -1031,10 +1079,11 @@ class SettingsDialog(QDialog):
         sleep_form.addRow(self._wake_speech_enabled_cb)
 
         sleep_group.setLayout(sleep_form)
+        sleep_group.collapse()
         layout.addWidget(sleep_group)
 
-        # ── Edge dive ([DEV]) ──
-        dive_group = QGroupBox("边缘潜行 (Edge Dive) [DEV]")
+        # ── Edge dive ([DEV]) — collapsed by default ──
+        dive_group = CollapsibleGroupBox("边缘潜行 (Edge Dive) [DEV]")
         dive_form = QFormLayout()
         dive_form.setSpacing(10)
 
@@ -1099,6 +1148,7 @@ class SettingsDialog(QDialog):
         dive_form.addRow("闲置多久才潜行 (s):", self._dive_idle_min_spin)
 
         dive_group.setLayout(dive_form)
+        dive_group.collapse()
         layout.addWidget(dive_group)
 
         # ── Free-resize mode ──
