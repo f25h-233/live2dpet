@@ -213,6 +213,14 @@ class Live2DWidget(QOpenGLWidget):
         self._sleep_eye_hold = False  # true while parameter-layer eyes are closed
         self._sleep_eye_param_ids: list = []  # 1 (shared) or 2 (per-eye) ids
 
+        # Mouse eye/head tracking (model.Drag). Disabled on sleep entry —
+        # Drag(0, 0) then lets the smoothed drag point ease the pose back to
+        # neutral. On a startled wake it stays off until the startle motion
+        # finishes (_eye_tracking_pending), so the eyes don't snap to the
+        # cursor mid-animation.
+        self._eye_tracking_enabled = True
+        self._eye_tracking_pending = False
+
         # Canvas size from model (or default)
         self._canvas_width = 400
         self._canvas_height = 400
@@ -403,6 +411,25 @@ class Live2DWidget(QOpenGLWidget):
         """Whether the pet is currently in a sleep episode."""
         return self._sleeping
 
+    def set_eye_tracking(self, enabled: bool) -> None:
+        """Enable/disable mouse eye/head tracking (model.Drag).
+
+        Disabling also resets the drag point to the origin: both renderers
+        smooth the drag toward the target over a few frames, so the pose
+        visibly returns to neutral instead of snapping.
+        """
+        if enabled == self._eye_tracking_enabled:
+            return
+        self._eye_tracking_enabled = enabled
+        if not enabled and self._model is not None:
+            self._model.Drag(0, 0)
+        logger.info(f"Eye tracking: {'enabled' if enabled else 'disabled'}")
+
+    @property
+    def eye_tracking_enabled(self) -> bool:
+        """Whether mouse eye/head tracking is currently active."""
+        return self._eye_tracking_enabled
+
     def enter_sleep(self) -> bool:
         """Close the pet's eyes and enter sleep state.
 
@@ -415,10 +442,17 @@ class Live2DWidget(QOpenGLWidget):
            camelCase, case-insensitive, single-shared-param models OK).
         3. Motion-only: nothing closed here; caller still plays motions.
 
+        Mouse tracking is disabled first — the drag point resets so the
+        pose eases back to neutral, then the eyes close (and the caller
+        plays the sleep-entry motion).
+
         Returns True if the pet actually entered sleep (model loaded).
         """
         if self._model is None or self._sleeping:
             return False
+
+        # Stop following the cursor; Drag(0, 0) returns the pose to neutral.
+        self.set_eye_tracking(False)
 
         expression_ids = self.get_expression_ids()
         sleep_exp = pick_sleep_expression(expression_ids)
@@ -445,6 +479,10 @@ class Live2DWidget(QOpenGLWidget):
         Args:
             startled: True when woken by a click (caller plays the startle
                       motion); False for a natural wake.
+
+        Mouse tracking stays off after a startled wake until the startle
+        motion finishes (_animate polls IsMotionFinished) — re-enabled
+        immediately on a natural wake, which plays no motion.
         """
         if not self._sleeping:
             return
@@ -460,6 +498,10 @@ class Live2DWidget(QOpenGLWidget):
             self.set_auto_blink(True)
         self._sleep_eye_mode = None
         self._sleeping = False
+        if startled:
+            self._eye_tracking_pending = True
+        else:
+            self.set_eye_tracking(True)
         logger.info(f"Pet woke up (startled={startled})")
 
     def play_emotion_motion(self, emotion: str, priority: int = 3) -> None:
@@ -734,14 +776,28 @@ class Live2DWidget(QOpenGLWidget):
         """Called by timer to advance animation and trigger repaint.
 
         Also polls the global cursor position so the pet's eyes/head track
-        the mouse pointer even when it's outside the widget bounds.
+        the mouse pointer even when it's outside the widget bounds — while
+        the pet sleeps, or a startled wake is still mid-motion, this is
+        skipped so the eyes can't wander.
         """
         self._elapsed += self.FRAME_INTERVAL_MS / 1000.0
 
-        # Global cursor tracking for eye/head follow
         if self._model_loaded and self._model is not None:
-            local_pos = self.mapFromGlobal(QCursor.pos())
-            self._model.Drag(local_pos.x(), local_pos.y())
+            if self._eye_tracking_enabled:
+                # Global cursor tracking for eye/head follow
+                local_pos = self.mapFromGlobal(QCursor.pos())
+                self._model.Drag(local_pos.x(), local_pos.y())
+            elif self._eye_tracking_pending:
+                # Startled wake: wait for the startle motion to finish
+                # before letting the eyes track the cursor again.
+                try:
+                    finished = self._model.IsMotionFinished()
+                except Exception as e:
+                    logger.warning(f"IsMotionFinished failed — re-enabling eye tracking: {e}")
+                    finished = True
+                if finished:
+                    self._eye_tracking_pending = False
+                    self.set_eye_tracking(True)
 
         self.update()
 
@@ -753,7 +809,12 @@ class Live2DWidget(QOpenGLWidget):
         """Handle mouse press — update model eye tracking and emit click."""
         x, y = event.position().x(), event.position().y()
 
-        if self._model_loaded and self._model is not None and self._live2d is not None:
+        if (
+            self._eye_tracking_enabled
+            and self._model_loaded
+            and self._model is not None
+            and self._live2d is not None
+        ):
             self._model.Drag(x, y)
 
         # Always emit clicked regardless of model state or hit-test —
@@ -769,8 +830,9 @@ class Live2DWidget(QOpenGLWidget):
         x, y = event.position().x(), event.position().y()
 
         # Always update drag position so eyes/head track the cursor
-        # even when the mouse is just hovering, not dragging.
-        if self._model_loaded and self._model is not None:
+        # even when the mouse is just hovering, not dragging — except
+        # while sleeping / mid-startle, when tracking is disabled.
+        if self._eye_tracking_enabled and self._model_loaded and self._model is not None:
             self._model.Drag(x, y)
 
     # ──────────────────────────────────────────
