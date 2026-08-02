@@ -5,9 +5,12 @@ latest snapshot, edge-triggers proactive ChatRequests, and implements the
 manual "roast now" flow — foreground-window sampling over a random window
 plus the [DEV] dev_roast_vision screenshot pipeline.
 
-Extracted verbatim from frontend/main.py when the monolithic entry point was
-split into domain modules; the nested closures became methods and the
-``nonlocal`` state became instance attributes.
+It is a PetEvent: the EventManager drives evaluate() on its interval and
+applies the shared gates (busy / roasting / audio / sleeping / wake-grace),
+so the wake-grace deadline that used to be read from SleepController is now
+the manager's own state — this controller no longer references
+SleepController at all. poll_monitor() runs as a manager tick callback
+(data pipe, not an event).
 """
 
 import logging
@@ -19,6 +22,7 @@ from collections import deque
 import zmq
 from PySide6.QtCore import QTimer
 
+from frontend.event_manager import EventManager, PetEvent
 from monitor_backend.roast_vision import (
     ROAST_VISION_MAX_WAIT_S,
     build_vision_context_part,
@@ -31,26 +35,30 @@ from shared.zmq_utils import recv_json
 logger = logging.getLogger(__name__)
 
 
-class ProactiveController:
+class ProactiveController(PetEvent):
     """Monitor polling + proactive ambient comments + roast-now button.
 
     Args:
         config: Shared AppConfig (mutated in place by the settings dialog).
         window: The PetWindow — bubble/input UI and sleep state live here.
-        chat: ChatController — the busy gate and the proactive send path.
+        chat: ChatController — the proactive send path (busy/audio/sleeping/
+              wake-grace gates come from the EventManager instead).
         audio_player: Frontend AudioPlayer (mid-sentence guard).
-        sleep_controller: SleepController — the wake-grace deadline is read
-                          here so edges that accumulated during sleep don't
-                          fire the moment the pet wakes.
         monitor_socket: SUB socket for HWStats / ScreenContext broadcasts.
     """
 
-    def __init__(self, config, window, chat, audio_player, sleep_controller, monitor_socket):
+    # PetEvent declaration — the manager applies these gates and throttle.
+    name = "proactive"
+    blocked_when = frozenset({"busy", "roasting", "audio", "sleeping", "wake_grace"})
+    priority = 20  # runs after sleep: a same-tick sleep start blocks it
+
+    def __init__(self, config, window, chat, audio_player, monitor_socket):
+        super().__init__()
+        self.interval_s = config.monitor.proactive_interval_s
         self._config = config
         self._window = window
         self._chat = chat
         self._audio_player = audio_player
-        self._sleep_controller = sleep_controller
         self._monitor_socket = monitor_socket
 
         self._latest_hw = None
@@ -126,29 +134,18 @@ class ProactiveController:
         except Exception as e:
             logger.debug(f"Monitor poll error: {e}")
 
-    def check(self):
-        """Periodically evaluate whether the pet should speak unprompted.
+    def enabled(self) -> bool:
+        return self._config.monitor.proactive_enabled
+
+    def evaluate(self, ctx: EventManager) -> None:
+        """Decide whether the pet should speak unprompted (manager gates
+        apply — busy / roasting / audio / sleeping / wake-grace).
 
         Edge-triggered on _active_reasons so a persistent condition (low
         battery, sustained high CPU) is commented on once, not every tick.
         Gates on pet-busy state so the REQ send→recv alternation is never
         violated.
         """
-        if not self._config.monitor.proactive_enabled:
-            return
-        if self._chat.is_busy() or self._roast_collecting:
-            return  # pet busy (chat/TTS in flight, or roast-now collecting)
-        if self._audio_player.is_playing:
-            return  # pet is mid-sentence — don't start a new topic over it
-        if self._window.live2d_widget.is_sleeping:
-            return  # pet is asleep — no ambient chatter
-        if time.monotonic() < self._sleep_controller.wake_grace_until:
-            # Just woke — hold the edges that piled up during sleep until
-            # the pet has been visibly awake a beat, or a stale app_switch
-            # fires on the first tick and reads as "the sleeping pet roasted".
-            # _prev_app_name/_active_reasons are NOT updated here, so the
-            # pending edge survives the grace and fires once it expires.
-            return
         if self._latest_hw is None and self._latest_screen is None:
             return  # no monitor data yet
 

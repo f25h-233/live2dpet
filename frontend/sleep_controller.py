@@ -5,19 +5,21 @@ Rolls the sleep dice once per idle session, enters a timed sleep episode
 (timer) and startled wake (user clicks the sleeping pet → LLM wake line).
 
 The decision helpers live in frontend/sleep_logic.py (Qt-free); this
-controller owns the episode state machine and the UI wiring.
-
-Extracted verbatim from frontend/main.py when the monolithic entry point was
-split into domain modules; the nested closures became methods and the
-``nonlocal`` state became instance attributes.
+controller owns the episode state machine and the UI wiring. It is a
+PetEvent: the EventManager drives evaluate() on its tick and applies the
+shared gates (busy / roasting / audio) — the wake-grace window that used
+to live here is now edge-detected by the manager, and the roast gate that
+used to be wired in via set_roast_active_check is a manager gate too, so
+this controller no longer references ProactiveController at all.
 """
 
 import logging
 import time
-from typing import Callable, Optional
+from typing import Optional
 
 from PySide6.QtCore import QTimer
 
+from frontend.event_manager import EventManager, PetEvent
 from frontend.sleep_logic import (
     decide_sleep,
     pick_idle_group,
@@ -29,23 +31,29 @@ from frontend.sleep_logic import (
 logger = logging.getLogger(__name__)
 
 
-class SleepController:
+class SleepController(PetEvent):
     """Random sleep episode state machine — one instance per frontend process.
 
     Args:
         config: Shared AppConfig (mutated in place by the settings dialog).
         window: The PetWindow — live2d widget sleep state and interaction
                 clock live here.
-        chat: ChatController — the busy gate and the wake-line send path.
-        audio_player: Frontend AudioPlayer — a long line must not be cut off
-                      mid-sentence by the pet dozing off.
+        chat: ChatController — the wake-line send path (busy/roast/audio
+              gates come from the EventManager instead).
     """
 
-    def __init__(self, config, window, chat, audio_player):
+    # PetEvent declaration — the manager applies these gates and throttle.
+    name = "sleep"
+    blocked_when = frozenset({"busy", "roasting", "audio"})
+    priority = 10  # runs before proactive: falling asleep gates it same-tick
+
+    def __init__(self, config, window, chat):
+        super().__init__()
+        self.interval_s = config.frontend.sleep_check_interval_s
         self._config = config
         self._window = window
         self._chat = chat
-        self._audio_player = audio_player
+        self._manager: Optional[EventManager] = None  # set by on_register
 
         # The sleep roll is consumed once per idle session (a failed roll
         # doesn't re-roll every tick — that would drive the effective
@@ -53,33 +61,26 @@ class SleepController:
         self._sleep_roll_consumed = False
         self._sleep_until = 0.0                     # monotonic deadline for natural wake
         self._sleep_timer: Optional[QTimer] = None  # single-shot natural-wake timer
-        # Monotonic time before which ambient proactive chatter is suppressed
-        # after a wake — see config.monitor.proactive_wake_grace_s.
-        self._wake_grace_until = 0.0
 
-        # Roast-now collection gate — wired by main after construction
-        # (ProactiveController needs this controller in its own constructor,
-        # so the reference can't be passed in directly). Defaults to never.
-        self._is_roast_collecting: Callable[[], bool] = lambda: False
+    def on_register(self, manager: EventManager) -> None:
+        """Stash the manager — signal-driven paths need its shared gates."""
+        self._manager = manager
 
-    def set_roast_active_check(self, fn: Callable[[], bool]) -> None:
-        """Wire the roast-now collection gate (bound late, see __init__)."""
-        self._is_roast_collecting = fn
+    def on_shutdown(self) -> None:
+        self.stop_sleep_timer()
 
-    @property
-    def wake_grace_until(self) -> float:
-        """Monotonic deadline before which proactive chatter is suppressed."""
-        return self._wake_grace_until
+    def enabled(self) -> bool:
+        return self._config.frontend.sleep_enabled
 
     def stop_sleep_timer(self) -> None:
         """Stop the pending natural-wake timer (shutdown path)."""
         if self._sleep_timer is not None:
             self._sleep_timer.stop()
 
-    # ── Qt timer / signal callbacks (wired by main) ──
+    # ── PetEvent evaluation (wired by main via EventManager) ──
 
-    def check_sleep(self):
-        """Periodically decide whether the pet should doze off.
+    def evaluate(self, ctx: EventManager) -> None:
+        """Decide whether the pet should doze off (manager gates apply).
 
         Once the pet has been untouched for sleep_idle_min_s, this idle
         session gets ONE probability roll (not one per tick — per-tick
@@ -87,19 +88,17 @@ class SleepController:
         failed roll consumes the roll until the next interaction re-arms
         it via the idle clock.
         """
-        if not self._config.frontend.sleep_enabled:
-            return
         if self._window.is_resize_mode():
             return  # never doze off mid free-resize adjustment
         if not self._window.isVisible():
             return  # hidden to tray — wall-clock idle shouldn't count
-        if self._window.live2d_widget.is_sleeping:
+        if ctx.is_sleeping():
             return
-        # Busy gate — same discipline as ProactiveController.check, plus
+        # Busy gate — same discipline as ProactiveController.evaluate, plus
         # the TTS playback phase (a long line must not be cut off mid-sentence).
-        if self._chat.is_busy() or self._is_roast_collecting():
+        if ctx.is_busy() or ctx.is_roasting():
             return
-        if self._audio_player.is_playing:
+        if ctx.is_audio_playing():
             return
 
         idle_for = time.monotonic() - self._window.last_interaction_time()
@@ -129,13 +128,19 @@ class SleepController:
         self.wake_pet(startled=True)
         if not self._config.frontend.wake_speech_enabled:
             return
-        if self._chat.is_busy() or self._is_roast_collecting():
+        if self._manager is not None and (
+            self._manager.is_busy() or self._manager.is_roasting()
+        ):
             logger.debug("Pet busy — wake line skipped")
             return
         self._chat.send_wake()
 
     def wake_pet(self, startled: bool):
-        """End a sleep episode: restore eyes, play a motion, reset idle clock."""
+        """End a sleep episode: restore eyes, play a motion, reset idle clock.
+
+        The wake-grace window is opened by the EventManager's edge
+        detection on the sleeping gate — no cross-controller call here.
+        """
         widget = self._window.live2d_widget
         if not widget.is_sleeping:
             return
@@ -144,10 +149,6 @@ class SleepController:
             self._sleep_timer = None
         self._sleep_until = 0.0
         widget.wake_up(startled=startled)
-        # Silent ambient-chatter window: edges accumulated during sleep must
-        # not fire until the pet has been visibly awake a beat (see
-        # ProactiveController.check's grace gate).
-        self._wake_grace_until = time.monotonic() + self._config.monitor.proactive_wake_grace_s
         if startled:
             wake_motion = pick_wake_group(widget.get_motion_groups())
             if wake_motion:

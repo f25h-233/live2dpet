@@ -8,6 +8,7 @@ domain modules:
   - frontend/process_manager.py   backend subprocess lifecycle + readiness
   - frontend/model_utils.py       Live2D model file discovery
   - frontend/chat_controller.py   chat/TTS protocol state machine
+  - frontend/event_manager.py     one tick driving all autonomous events
   - frontend/proactive.py         monitor polling + proactive + roast-now
   - frontend/sleep_controller.py  random sleep / wake episodes
   - frontend/settings_handler.py  settings dialog + hot-apply
@@ -39,6 +40,7 @@ from PySide6.QtWidgets import QApplication
 
 from frontend.audio_player import AudioPlayer
 from frontend.chat_controller import ChatController
+from frontend.event_manager import EventManager
 from frontend.model_utils import find_model
 from frontend.process_manager import ProcessManager, wait_for_backends
 from frontend.proactive import ProactiveController
@@ -194,14 +196,22 @@ def main() -> None:
         audio_player,
     )
 
-    sleep = SleepController(config, window, chat, audio_player)
+    sleep = SleepController(config, window, chat)
 
     proactive = ProactiveController(
-        config, window, chat, audio_player, sleep, monitor_socket
+        config, window, chat, audio_player, monitor_socket
     )
-    # ProactiveController takes SleepController in its constructor, so the
-    # reverse reference is wired after both exist.
-    sleep.set_roast_active_check(proactive.is_roast_collecting)
+
+    # One event loop drives every autonomous behavior (sleep, proactive, and
+    # future events). Shared gates — busy / asleep / mid-sentence / roast /
+    # wake-grace — are owned by the manager, so events never reference each
+    # other; adding a new behavior is one PetEvent subclass + register().
+    event_manager = EventManager(config, window, chat, audio_player)
+    event_manager.add_gate_provider("roasting", proactive.is_roast_collecting)
+    event_manager.register(sleep)
+    event_manager.register(proactive)
+    event_manager.add_tick_callback(proactive.poll_monitor)
+    event_manager.start()
 
     settings = SettingsHandler(
         window, config, chat, proactive, proc_manager, wait_for_backends
@@ -251,20 +261,8 @@ def main() -> None:
     gsv_audio_timer.timeout.connect(chat.poll_gsv)
     gsv_audio_timer.start(100)
 
-    # Monitor broadcasts every second
-    monitor_timer = QTimer()
-    monitor_timer.timeout.connect(proactive.poll_monitor)
-    monitor_timer.start(1000)
-
-    # Proactive ambient comments
-    proactive_timer = QTimer()
-    proactive_timer.timeout.connect(proactive.check)
-    proactive_timer.start(int(config.monitor.proactive_interval_s * 1000))
-
-    # Random sleep episodes (check_sleep gates on sleep_enabled itself)
-    sleep_timer = QTimer()
-    sleep_timer.timeout.connect(sleep.check_sleep)
-    sleep_timer.start(int(config.frontend.sleep_check_interval_s * 1000))
+    # Autonomous behaviors (sleep / proactive / future events) all run on
+    # the single EventManager tick started above.
 
     # ── Idle motion timer ──
     if config.frontend.idle_motion_interval_s > 0:
@@ -279,13 +277,10 @@ def main() -> None:
         """Graceful shutdown: stop all sub-systems."""
         logger.info("Shutting down frontend...")
 
-        monitor_timer.stop()
+        event_manager.stop()
         chat_poll_timer.stop()
         stream_poll_timer.stop()
         gsv_audio_timer.stop()
-        proactive_timer.stop()
-        sleep_timer.stop()
-        sleep.stop_sleep_timer()
 
         # Stop health checker
         health.stop()

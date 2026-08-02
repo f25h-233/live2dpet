@@ -177,9 +177,10 @@ live2dpet/
 │   └── logging_config.py      #   统一日志配置（每进程独立日志文件）
 │
 ├── frontend/                  # 🖥️ PySide6 Qt 桌面前端
-│   ├── main.py                #   入口：进程管理、ZMQ 连接、主动搭话/吐槽/睡眠编排
+│   ├── main.py                #   入口：进程管理、ZMQ 连接、事件注册与编排
 │   ├── window.py              #   PetWindow（无边框、置顶、透明、拖拽、点击唤醒）
 │   ├── live2d_widget.py       #   Live2DWidget（QOpenGLWidget，Cubism 2/3 渲染）
+│   ├── event_manager.py       #   统一事件循环：睡眠/搭话等自主事件 + 共享 gate
 │   ├── sleep_logic.py         #   睡眠决策纯函数（Qt-free，可单测）
 │   ├── audio_player.py        #   AudioPlayer（QtMultimedia 流式 WAV 播放）
 │   ├── chat_bubble.py         #   ChatBubble（对话气泡，情感颜色、淡入淡出）
@@ -229,6 +230,7 @@ live2dpet/
     ├── test_monitor_screen.py #   截图管线（mock mss）
     ├── test_vision_client.py  #   视觉客户端（MockTransport）
     ├── test_roast_vision.py   #   吐槽视觉工作线程
+    ├── test_event_manager.py  #   事件管理器（gate/节流/优先级/醒后宽限）
     ├── test_sleep_logic.py    #   睡眠决策纯函数
     ├── test_windows_utils.py  #   前台窗口工具
     └── smoke_test.py          #   快速冒烟测试（无需 pytest）
@@ -293,6 +295,7 @@ live2dpet/
 - **主动搭话可沉默**：`ChatRequest.proactive=True` 专用提示词允许返回空回复（不弹气泡、不动画、不 TTS）；吐槽/唤醒则禁用沉默并重试一次
 - **吐槽前先采样**：不复用缓存的屏幕数据（那是宠物自己的窗口），而是采样真实前台窗口并多数投票
 - **睡眠**：空闲触发概率入睡，窗口隐藏；点击惊醒并说台词；醒后 `proactive_wake_grace_s`（默认 10 s）内抑制环境触发式主动搭话
+- **统一事件调度**：所有自主行为（睡眠 / 主动搭话 / 未来新增事件）注册为 `PetEvent`，由单一 `EventManager` tick 驱动；公共 gate（忙碌 / 睡眠 / 发声 / 吐槽采样 / 醒后宽限）由管理器统一判定，事件间互不引用，加新事件只需新增一个 `PetEvent` 子类并在 `frontend/main.py` 注册一行
 - **视觉分析不阻塞广播**：视觉调用在工作线程 + 队列解耦，PUB 主循环永不阻塞
 - **Live2D 渲染**：支持 Cubism 2.x 和 3+，包含 live2d-py 纹理加载器 monkey-patch 修复
 
