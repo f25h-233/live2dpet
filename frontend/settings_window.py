@@ -495,6 +495,14 @@ class SettingsDialog(QDialog):
         monitor_proactive_enabled: bool = True,
         monitor_proactive_interval_s: float = 300.0,
         monitor_proactive_button: bool = False,
+        # Sleep settings ([DEV] — 调试/日常调节用)
+        sleep_enabled: bool = True,
+        sleep_check_interval_s: float = 1.0,
+        sleep_idle_min_s: float = 120.0,
+        sleep_probability: float = 0.5,
+        sleep_min_s: float = 15.0,
+        sleep_max_s: float = 180.0,
+        wake_speech_enabled: bool = True,
         parent: Optional[QWidget] = None,
     ):
         super().__init__(parent)
@@ -551,6 +559,14 @@ class SettingsDialog(QDialog):
         self._monitor_proactive_enabled = monitor_proactive_enabled
         self._monitor_proactive_interval_s = monitor_proactive_interval_s
         self._monitor_proactive_button = monitor_proactive_button
+
+        self._sleep_enabled = sleep_enabled
+        self._sleep_check_interval_s = sleep_check_interval_s
+        self._sleep_idle_min_s = sleep_idle_min_s
+        self._sleep_probability = sleep_probability
+        self._sleep_min_s = sleep_min_s
+        self._sleep_max_s = sleep_max_s
+        self._wake_speech_enabled = wake_speech_enabled
 
         self._blurred_bg: Optional[QPixmap] = None
 
@@ -739,6 +755,27 @@ class SettingsDialog(QDialog):
     def proactive_button_enabled(self) -> bool:
         return self._monitor_proactive_button_cb.isChecked()
 
+    def sleep_enabled(self) -> bool:
+        return self._sleep_enabled_cb.isChecked()
+
+    def sleep_check_interval_s(self) -> float:
+        return self._sleep_check_interval_spin.value()
+
+    def sleep_idle_min_s(self) -> float:
+        return self._sleep_idle_min_spin.value()
+
+    def sleep_probability(self) -> float:
+        return self._sleep_probability_spin.value()
+
+    def sleep_min_s(self) -> float:
+        return self._sleep_min_spin.value()
+
+    def sleep_max_s(self) -> float:
+        return self._sleep_max_spin.value()
+
+    def wake_speech_enabled(self) -> bool:
+        return self._wake_speech_enabled_cb.isChecked()
+
     # ──────────────────────────────────────────
     # Background blur
     # ──────────────────────────────────────────
@@ -897,6 +934,57 @@ class SettingsDialog(QDialog):
 
         behavior_group.setLayout(behavior_form)
         layout.addWidget(behavior_group)
+
+        # ── Random sleep ([DEV]) ──
+        sleep_group = QGroupBox("随机睡眠 (Random Sleep) [DEV]")
+        sleep_form = QFormLayout()
+        sleep_form.setSpacing(10)
+
+        self._sleep_enabled_cb = QCheckBox("启用随机睡眠")
+        self._sleep_enabled_cb.setChecked(self._sleep_enabled)
+        sleep_form.addRow(self._sleep_enabled_cb)
+
+        self._sleep_check_interval_spin = QDoubleSpinBox()
+        self._sleep_check_interval_spin.setRange(0.2, 30.0)
+        self._sleep_check_interval_spin.setSingleStep(0.1)
+        self._sleep_check_interval_spin.setDecimals(1)
+        self._sleep_check_interval_spin.setValue(self._sleep_check_interval_s)
+        sleep_form.addRow("检查间隔 (s):", self._sleep_check_interval_spin)
+
+        self._sleep_idle_min_spin = QDoubleSpinBox()
+        self._sleep_idle_min_spin.setRange(1.0, 3600.0)
+        self._sleep_idle_min_spin.setSingleStep(5.0)
+        self._sleep_idle_min_spin.setDecimals(1)
+        self._sleep_idle_min_spin.setValue(self._sleep_idle_min_s)
+        sleep_form.addRow("闲置多久入睡 (s):", self._sleep_idle_min_spin)
+
+        self._sleep_probability_spin = QDoubleSpinBox()
+        self._sleep_probability_spin.setRange(0.0, 1.0)
+        self._sleep_probability_spin.setSingleStep(0.05)
+        self._sleep_probability_spin.setDecimals(2)
+        self._sleep_probability_spin.setValue(self._sleep_probability)
+        sleep_form.addRow("入睡概率 (0-1):", self._sleep_probability_spin)
+
+        self._sleep_min_spin = QDoubleSpinBox()
+        self._sleep_min_spin.setRange(1.0, 3600.0)
+        self._sleep_min_spin.setSingleStep(5.0)
+        self._sleep_min_spin.setDecimals(0)
+        self._sleep_min_spin.setValue(self._sleep_min_s)
+        sleep_form.addRow("最短睡眠 (s):", self._sleep_min_spin)
+
+        self._sleep_max_spin = QDoubleSpinBox()
+        self._sleep_max_spin.setRange(1.0, 3600.0)
+        self._sleep_max_spin.setSingleStep(5.0)
+        self._sleep_max_spin.setDecimals(0)
+        self._sleep_max_spin.setValue(self._sleep_max_s)
+        sleep_form.addRow("最长睡眠 (s):", self._sleep_max_spin)
+
+        self._wake_speech_enabled_cb = QCheckBox("惊醒时说话 (LLM 起床台词)")
+        self._wake_speech_enabled_cb.setChecked(self._wake_speech_enabled)
+        sleep_form.addRow(self._wake_speech_enabled_cb)
+
+        sleep_group.setLayout(sleep_form)
+        layout.addWidget(sleep_group)
 
         # ── Free-resize mode ──
         self._resize_requested = False  # set when the resize button is clicked

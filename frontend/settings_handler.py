@@ -107,6 +107,14 @@ class SettingsHandler:
             monitor_proactive_enabled=config.monitor.proactive_enabled,
             monitor_proactive_interval_s=config.monitor.proactive_interval_s,
             monitor_proactive_button=config.monitor.dev_proactive_button,
+            # Sleep settings ([DEV])
+            sleep_enabled=config.frontend.sleep_enabled,
+            sleep_check_interval_s=config.frontend.sleep_check_interval_s,
+            sleep_idle_min_s=config.frontend.sleep_idle_min_s,
+            sleep_probability=config.frontend.sleep_probability,
+            sleep_min_s=config.frontend.sleep_min_s,
+            sleep_max_s=config.frontend.sleep_max_s,
+            wake_speech_enabled=config.frontend.wake_speech_enabled,
             parent=self._window,
         )
         # Opening/closing the settings dialog counts as user interaction —
@@ -198,6 +206,17 @@ class SettingsHandler:
             config.monitor.dev_proactive_button = dialog.proactive_button_enabled()
             # Apply immediately — show/hide the roast-now button without restart
             self._window.set_proactive_visible(config.monitor.dev_proactive_button)
+
+            # ── Apply sleep settings (hot — SleepController reads them live).
+            # sleep_check_interval_s drives a timer started at boot, so that
+            # one only takes effect after a restart. ──
+            config.frontend.sleep_enabled = dialog.sleep_enabled()
+            config.frontend.sleep_check_interval_s = dialog.sleep_check_interval_s()
+            config.frontend.sleep_idle_min_s = dialog.sleep_idle_min_s()
+            config.frontend.sleep_probability = dialog.sleep_probability()
+            config.frontend.sleep_min_s = dialog.sleep_min_s()
+            config.frontend.sleep_max_s = dialog.sleep_max_s()
+            config.frontend.wake_speech_enabled = dialog.wake_speech_enabled()
 
             logger.info(
                 f"LLM config updated: engine={config.llm.engine}, "
