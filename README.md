@@ -468,10 +468,6 @@ scripts\debug_frontend.bat
 
 本项目采用 **GNU General Public License v3.0（GPL-3.0）**，Copyright (C) 2026 f25h-233。全文见 [LICENSE](LICENSE)。
 
-- ✅ **个人开发者**：可自由使用、学习、修改、分发（魔改版须保持 GPL-3.0 并保留版权声明）
-- ✅ **GitHub 生态**：fork 自动体现来源（"forked from"），天然满足署名要求
-- ⚠️ **商业使用**：GPL 允许商用，但分发修改版时必须按 GPL-3.0 开源你的修改（copyleft），不可闭源二次分发
-
 This project is licensed under the **GNU General Public License v3.0 (GPL-3.0)**, Copyright (C) 2026 f25h-233. See [LICENSE](LICENSE) for the full text.
 
 - ✅ **Individual developers**: freely use, study, modify, and distribute (modified versions must remain GPL-3.0 and retain the copyright notice)
