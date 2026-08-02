@@ -988,9 +988,25 @@ class SettingsDialog(QDialog):
     # ──────────────────────────────────────────
 
     def _build_live2d_tab(self) -> QWidget:
-        """Build the Live2D settings tab with model path picker."""
+        """Build the Live2D settings tab with model path picker.
+
+        Content sits in a QScrollArea (like the other tabs): the fixed
+        540x600 dialog cannot fit every group at once — the [DEV]
+        collapsible groups expand to ~300-430px each — so overflow must
+        scroll instead of letting QBoxLayout crush the expanded groups
+        (a crushed group renders as a blank box).
+        """
         page = QWidget()
-        layout = QVBoxLayout(page)
+        outer = QVBoxLayout(page)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
+
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+
+        inner = QWidget()
+        layout = QVBoxLayout(inner)
         layout.setContentsMargins(4, 8, 4, 4)
         layout.setSpacing(12)
 
@@ -1174,6 +1190,9 @@ class SettingsDialog(QDialog):
         layout.addWidget(resize_group)
 
         layout.addStretch()
+
+        scroll.setWidget(inner)
+        outer.addWidget(scroll)
         return page
 
     # ──────────────────────────────────────────
