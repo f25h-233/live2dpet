@@ -71,6 +71,22 @@ class FrontendConfig(BaseModel):
     sleep_min_s: float = 15.0  # shortest sleep episode (seconds)
     sleep_max_s: float = 180.0  # longest sleep episode (seconds)
     wake_speech_enabled: bool = True  # startled wake asks the LLM for a line
+    # Edge dive: at irregular random intervals the pet runs off the nearest
+    # screen edge (smooth eased glide, character rotated so the head aims at
+    # the screen center), waits off-screen for a random spell, then crawls
+    # back in through a random edge (head toward center the whole way) and
+    # finally rotates back upright. The pet must be untouched for
+    # `dive_idle_min_s` before a dive may start; the next dive is scheduled
+    # in [dive_interval_min_s, dive_interval_max_s] after each one finishes.
+    dive_enabled: bool = True
+    dive_check_interval_s: float = 1.0  # dive state-machine check cadence
+    dive_interval_min_s: float = 300.0  # shortest gap between dives (seconds)
+    dive_interval_max_s: float = 1200.0  # longest gap between dives (seconds)
+    dive_move_s: float = 2.5  # exit / re-entry glide duration (seconds)
+    dive_upright_s: float = 0.8  # final rotate-back-to-upright duration
+    dive_offscreen_min_s: float = 15.0  # shortest off-screen spell (seconds)
+    dive_offscreen_max_s: float = 60.0  # longest off-screen spell (seconds)
+    dive_idle_min_s: float = 15.0  # untouched this long before a dive may start
     # Click feedback sound (path relative to project root, empty = disabled)
     # and its cooldown between plays
     click_sound_path: str = ""

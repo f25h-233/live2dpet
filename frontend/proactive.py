@@ -49,7 +49,7 @@ class ProactiveController(PetEvent):
 
     # PetEvent declaration — the manager applies these gates and throttle.
     name = "proactive"
-    blocked_when = frozenset({"busy", "roasting", "audio", "sleeping", "wake_grace"})
+    blocked_when = frozenset({"busy", "roasting", "audio", "sleeping", "wake_grace", "diving"})
     priority = 20  # runs after sleep: a same-tick sleep start blocks it
 
     def __init__(self, config, window, chat, audio_player, monitor_socket):

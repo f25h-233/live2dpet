@@ -32,6 +32,15 @@ frontend:
   sleep_min_s: 15.0
   sleep_max_s: 180.0
   wake_speech_enabled: true
+  dive_enabled: true
+  dive_check_interval_s: 1.0
+  dive_interval_min_s: 300.0
+  dive_interval_max_s: 1200.0
+  dive_move_s: 2.5
+  dive_upright_s: 0.8
+  dive_offscreen_min_s: 15.0
+  dive_offscreen_max_s: 60.0
+  dive_idle_min_s: 15.0
   click_sound_path: Anon_laugh-1785417362112.mp3
   click_sound_cooldown_s: 3.0
 llm:

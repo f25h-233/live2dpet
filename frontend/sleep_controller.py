@@ -44,7 +44,7 @@ class SleepController(PetEvent):
 
     # PetEvent declaration — the manager applies these gates and throttle.
     name = "sleep"
-    blocked_when = frozenset({"busy", "roasting", "audio"})
+    blocked_when = frozenset({"busy", "roasting", "audio", "diving"})
     priority = 10  # runs before proactive: falling asleep gates it same-tick
 
     def __init__(self, config, window, chat):

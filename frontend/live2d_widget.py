@@ -221,6 +221,11 @@ class Live2DWidget(QOpenGLWidget):
         self._eye_tracking_enabled = True
         self._eye_tracking_pending = False
 
+        # Character rotation (deg, clockwise) around the canvas center —
+        # drives the edge-dive behavior (head aims at the screen center
+        # while the pet crosses a screen edge). No-op without a model.
+        self._rotation_deg = 0.0
+
         # Canvas size from model (or default)
         self._canvas_width = 400
         self._canvas_height = 400
@@ -429,6 +434,37 @@ class Live2DWidget(QOpenGLWidget):
     def eye_tracking_enabled(self) -> bool:
         """Whether mouse eye/head tracking is currently active."""
         return self._eye_tracking_enabled
+
+    def set_character_rotation(self, degrees: float) -> None:
+        """Rotate the rendered character around the canvas center.
+
+        Args:
+            degrees: Clockwise on screen; positive puts the head to the
+                     right (+90° = lying sideways, head right; 180° =
+                     upside down, head down; 0° = upright).
+
+        v2 uses the renderer's MatrixManager.rotate — the rotation is
+        applied in NDC space around the viewport center, so the character
+        pivots about its own center with no GL surgery here. v3 exposes a
+        native ``Rotate`` with the same intent. Skipped (with a small
+        epsilon cache so unchanged angles don't re-fire) when no model is
+        loaded — the fallback placeholder stays upright.
+        """
+        degrees = float(degrees)
+        if abs(degrees - self._rotation_deg) < 0.5:
+            return
+        if not self._model_loaded or self._model is None:
+            return
+        try:
+            if self._cubism_version == "v3":
+                self._model.Rotate(degrees)
+            else:
+                # v2 pure-Python renderer: rotation matrix lives on the
+                # model's MatrixManager (applied in getMvp before Draw).
+                self._model.matrixManager.rotate(degrees)
+            self._rotation_deg = degrees
+        except Exception as e:
+            logger.warning(f"set_character_rotation({degrees}) failed: {e}")
 
     def enter_sleep(self) -> bool:
         """Close the pet's eyes and enter sleep state.

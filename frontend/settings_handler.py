@@ -115,6 +115,16 @@ class SettingsHandler:
             sleep_min_s=config.frontend.sleep_min_s,
             sleep_max_s=config.frontend.sleep_max_s,
             wake_speech_enabled=config.frontend.wake_speech_enabled,
+            # Edge dive settings ([DEV])
+            dive_enabled=config.frontend.dive_enabled,
+            dive_check_interval_s=config.frontend.dive_check_interval_s,
+            dive_interval_min_s=config.frontend.dive_interval_min_s,
+            dive_interval_max_s=config.frontend.dive_interval_max_s,
+            dive_move_s=config.frontend.dive_move_s,
+            dive_upright_s=config.frontend.dive_upright_s,
+            dive_offscreen_min_s=config.frontend.dive_offscreen_min_s,
+            dive_offscreen_max_s=config.frontend.dive_offscreen_max_s,
+            dive_idle_min_s=config.frontend.dive_idle_min_s,
             parent=self._window,
         )
         # Opening/closing the settings dialog counts as user interaction —
@@ -217,6 +227,20 @@ class SettingsHandler:
             config.frontend.sleep_min_s = dialog.sleep_min_s()
             config.frontend.sleep_max_s = dialog.sleep_max_s()
             config.frontend.wake_speech_enabled = dialog.wake_speech_enabled()
+
+            # ── Apply edge dive settings (hot — EdgeDiveController reads the
+            # shared config live; dive_check_interval_s drives the event
+            # throttle set at boot, so it only takes effect after a restart,
+            # same as sleep's). ──
+            config.frontend.dive_enabled = dialog.dive_enabled()
+            config.frontend.dive_check_interval_s = dialog.dive_check_interval_s()
+            config.frontend.dive_interval_min_s = dialog.dive_interval_min_s()
+            config.frontend.dive_interval_max_s = dialog.dive_interval_max_s()
+            config.frontend.dive_move_s = dialog.dive_move_s()
+            config.frontend.dive_upright_s = dialog.dive_upright_s()
+            config.frontend.dive_offscreen_min_s = dialog.dive_offscreen_min_s()
+            config.frontend.dive_offscreen_max_s = dialog.dive_offscreen_max_s()
+            config.frontend.dive_idle_min_s = dialog.dive_idle_min_s()
 
             logger.info(
                 f"LLM config updated: engine={config.llm.engine}, "

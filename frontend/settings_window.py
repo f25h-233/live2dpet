@@ -503,6 +503,16 @@ class SettingsDialog(QDialog):
         sleep_min_s: float = 15.0,
         sleep_max_s: float = 180.0,
         wake_speech_enabled: bool = True,
+        # Edge dive settings ([DEV] — 调试/日常调节用)
+        dive_enabled: bool = True,
+        dive_check_interval_s: float = 1.0,
+        dive_interval_min_s: float = 300.0,
+        dive_interval_max_s: float = 1200.0,
+        dive_move_s: float = 2.5,
+        dive_upright_s: float = 0.8,
+        dive_offscreen_min_s: float = 15.0,
+        dive_offscreen_max_s: float = 60.0,
+        dive_idle_min_s: float = 15.0,
         parent: Optional[QWidget] = None,
     ):
         super().__init__(parent)
@@ -567,6 +577,16 @@ class SettingsDialog(QDialog):
         self._sleep_min_s = sleep_min_s
         self._sleep_max_s = sleep_max_s
         self._wake_speech_enabled = wake_speech_enabled
+
+        self._dive_enabled = dive_enabled
+        self._dive_check_interval_s = dive_check_interval_s
+        self._dive_interval_min_s = dive_interval_min_s
+        self._dive_interval_max_s = dive_interval_max_s
+        self._dive_move_s = dive_move_s
+        self._dive_upright_s = dive_upright_s
+        self._dive_offscreen_min_s = dive_offscreen_min_s
+        self._dive_offscreen_max_s = dive_offscreen_max_s
+        self._dive_idle_min_s = dive_idle_min_s
 
         self._blurred_bg: Optional[QPixmap] = None
 
@@ -775,6 +795,33 @@ class SettingsDialog(QDialog):
 
     def wake_speech_enabled(self) -> bool:
         return self._wake_speech_enabled_cb.isChecked()
+
+    def dive_enabled(self) -> bool:
+        return self._dive_enabled_cb.isChecked()
+
+    def dive_check_interval_s(self) -> float:
+        return self._dive_check_interval_spin.value()
+
+    def dive_interval_min_s(self) -> float:
+        return self._dive_interval_min_spin.value()
+
+    def dive_interval_max_s(self) -> float:
+        return self._dive_interval_max_spin.value()
+
+    def dive_move_s(self) -> float:
+        return self._dive_move_spin.value()
+
+    def dive_upright_s(self) -> float:
+        return self._dive_upright_spin.value()
+
+    def dive_offscreen_min_s(self) -> float:
+        return self._dive_offscreen_min_spin.value()
+
+    def dive_offscreen_max_s(self) -> float:
+        return self._dive_offscreen_max_spin.value()
+
+    def dive_idle_min_s(self) -> float:
+        return self._dive_idle_min_spin.value()
 
     # ──────────────────────────────────────────
     # Background blur
@@ -985,6 +1032,74 @@ class SettingsDialog(QDialog):
 
         sleep_group.setLayout(sleep_form)
         layout.addWidget(sleep_group)
+
+        # ── Edge dive ([DEV]) ──
+        dive_group = QGroupBox("边缘潜行 (Edge Dive) [DEV]")
+        dive_form = QFormLayout()
+        dive_form.setSpacing(10)
+
+        self._dive_enabled_cb = QCheckBox("启用边缘潜行（跑出屏幕，稍后从随机边缘钻回）")
+        self._dive_enabled_cb.setChecked(self._dive_enabled)
+        dive_form.addRow(self._dive_enabled_cb)
+
+        self._dive_check_interval_spin = QDoubleSpinBox()
+        self._dive_check_interval_spin.setRange(0.2, 30.0)
+        self._dive_check_interval_spin.setSingleStep(0.1)
+        self._dive_check_interval_spin.setDecimals(1)
+        self._dive_check_interval_spin.setValue(self._dive_check_interval_s)
+        dive_form.addRow("检查间隔 (s):", self._dive_check_interval_spin)
+
+        self._dive_interval_min_spin = QDoubleSpinBox()
+        self._dive_interval_min_spin.setRange(10.0, 86400.0)
+        self._dive_interval_min_spin.setSingleStep(60.0)
+        self._dive_interval_min_spin.setDecimals(0)
+        self._dive_interval_min_spin.setValue(self._dive_interval_min_s)
+        dive_form.addRow("两次潜行最短间隔 (s):", self._dive_interval_min_spin)
+
+        self._dive_interval_max_spin = QDoubleSpinBox()
+        self._dive_interval_max_spin.setRange(10.0, 86400.0)
+        self._dive_interval_max_spin.setSingleStep(60.0)
+        self._dive_interval_max_spin.setDecimals(0)
+        self._dive_interval_max_spin.setValue(self._dive_interval_max_s)
+        dive_form.addRow("两次潜行最长间隔 (s):", self._dive_interval_max_spin)
+
+        self._dive_move_spin = QDoubleSpinBox()
+        self._dive_move_spin.setRange(0.2, 30.0)
+        self._dive_move_spin.setSingleStep(0.1)
+        self._dive_move_spin.setDecimals(1)
+        self._dive_move_spin.setValue(self._dive_move_s)
+        dive_form.addRow("跑出/钻回时长 (s):", self._dive_move_spin)
+
+        self._dive_upright_spin = QDoubleSpinBox()
+        self._dive_upright_spin.setRange(0.2, 30.0)
+        self._dive_upright_spin.setSingleStep(0.1)
+        self._dive_upright_spin.setDecimals(1)
+        self._dive_upright_spin.setValue(self._dive_upright_s)
+        dive_form.addRow("回正时长 (s):", self._dive_upright_spin)
+
+        self._dive_offscreen_min_spin = QDoubleSpinBox()
+        self._dive_offscreen_min_spin.setRange(1.0, 3600.0)
+        self._dive_offscreen_min_spin.setSingleStep(5.0)
+        self._dive_offscreen_min_spin.setDecimals(0)
+        self._dive_offscreen_min_spin.setValue(self._dive_offscreen_min_s)
+        dive_form.addRow("离屏最短 (s):", self._dive_offscreen_min_spin)
+
+        self._dive_offscreen_max_spin = QDoubleSpinBox()
+        self._dive_offscreen_max_spin.setRange(1.0, 3600.0)
+        self._dive_offscreen_max_spin.setSingleStep(5.0)
+        self._dive_offscreen_max_spin.setDecimals(0)
+        self._dive_offscreen_max_spin.setValue(self._dive_offscreen_max_s)
+        dive_form.addRow("离屏最长 (s):", self._dive_offscreen_max_spin)
+
+        self._dive_idle_min_spin = QDoubleSpinBox()
+        self._dive_idle_min_spin.setRange(0.0, 3600.0)
+        self._dive_idle_min_spin.setSingleStep(5.0)
+        self._dive_idle_min_spin.setDecimals(1)
+        self._dive_idle_min_spin.setValue(self._dive_idle_min_s)
+        dive_form.addRow("闲置多久才潜行 (s):", self._dive_idle_min_spin)
+
+        dive_group.setLayout(dive_form)
+        layout.addWidget(dive_group)
 
         # ── Free-resize mode ──
         self._resize_requested = False  # set when the resize button is clicked

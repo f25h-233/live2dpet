@@ -40,6 +40,7 @@ from PySide6.QtWidgets import QApplication
 
 from frontend.audio_player import AudioPlayer
 from frontend.chat_controller import ChatController
+from frontend.dive_controller import EdgeDiveController
 from frontend.event_manager import EventManager
 from frontend.model_utils import find_model
 from frontend.process_manager import ProcessManager, wait_for_backends
@@ -202,14 +203,20 @@ def main() -> None:
         config, window, chat, audio_player, monitor_socket
     )
 
-    # One event loop drives every autonomous behavior (sleep, proactive, and
-    # future events). Shared gates — busy / asleep / mid-sentence / roast /
-    # wake-grace — are owned by the manager, so events never reference each
-    # other; adding a new behavior is one PetEvent subclass + register().
+    dive = EdgeDiveController(config, window)
+
+    # One event loop drives every autonomous behavior (sleep, proactive,
+    # dive, and future events). Shared gates — busy / asleep / mid-sentence /
+    # roast / wake-grace / diving — are owned by the manager, so events never
+    # reference each other; adding a new behavior is one PetEvent subclass +
+    # register(). The diving gate blocks sleep/proactive while the pet is
+    # off-screen (sleep/proactive list it in blocked_when).
     event_manager = EventManager(config, window, chat, audio_player)
     event_manager.add_gate_provider("roasting", proactive.is_roast_collecting)
+    event_manager.add_gate_provider("diving", dive.is_diving)
     event_manager.register(sleep)
     event_manager.register(proactive)
+    event_manager.register(dive)
     event_manager.add_tick_callback(proactive.poll_monitor)
     event_manager.start()
 
@@ -268,7 +275,11 @@ def main() -> None:
     if config.frontend.idle_motion_interval_s > 0:
         idle_timer = QTimer()
         idle_timer.timeout.connect(
-            lambda: trigger_idle_motion(window, config)
+            # No idle sway mid-dive — the character is rotated sideways
+            # while sliding off/on screen, an upright idle bob looks wrong.
+            lambda: None
+            if dive.is_diving()
+            else trigger_idle_motion(window, config)
         )
         idle_timer.start(int(config.frontend.idle_motion_interval_s * 1000))
 
