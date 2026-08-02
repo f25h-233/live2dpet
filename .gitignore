@@ -36,6 +36,9 @@ runtime/
 frontend/models/*
 !frontend/models/README_ENG.md
 
+# ── TTS 参考音频（角色原声片段，不入库；本地保留供 GPT-SoVITS 参考）──
+gsv_backend/voices/*.mp3
+
 .claude/
 .nezha/
 
