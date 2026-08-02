@@ -2,6 +2,8 @@
 name = "live2dpet"
 version = "4.8.15"
 description = "Live2D Desktop Pet — v4.8.15 \"Crimson Sakura\" | LLM conversation, emotion-aware TTS, and system monitoring"
+license = "GPL-3.0-only"
+license-files = ["LICENSE"]
 requires-python = ">=3.11"
 dependencies = [
     "pyzmq>=26",          # ZeroMQ IPC (low-latency inter-process communication)
@@ -22,7 +24,7 @@ dev = [
 ]
 
 [build-system]
-requires = ["setuptools>=75"]
+requires = ["setuptools>=77"]  # PEP 639 license metadata support
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools.packages.find]
