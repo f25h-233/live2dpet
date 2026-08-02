@@ -108,6 +108,9 @@ class ChatDone(BaseModel):
 ### Configuration (`shared/config.py`)
 Pydantic-validated config loaded from `config.yaml` + `LIVE2DPET_*` environment variable overrides. `load_config()` returns an `AppConfig` with typed sub-models (`LLMConfig`, `GSVConfig`, etc.). `save_config()` writes back with path relativization.
 
+### Settings Dialog (`frontend/settings_window.py`)
+Fully data-driven: every editable config field is declared ONCE in the module-level `FIELDS` list (a `FieldSpec` row: key/section/label/widget/options/bounds/group/tab/hook...). The dialog builds its widget tree and `collect_values()` reads it back generically; `settings_handler.py` writes values back with a flat `setattr` loop (only `always_on_top` / `model_dir` / `model_name` are handled explicitly, for their window side-effects). **Adding a config field to the UI = one `FieldSpec` row in `FIELDS`** (guarded by `assert len(FIELDS) == 64`); do NOT reintroduce per-field getters or hand-written widget plumbing. Combo `options` lists (`ENGINE_OPTIONS` etc.) live here; engine-switch default-filling is wired via `hook` on the combo field.
+
 ### Streaming Audio (`gsv_backend/main.py`)
 Uses ZMQ multipart messages: `send_multipart(pub_socket, AudioChunkHeader(...), wav_bytes)`. The frontend receives via `recv_multipart()` and enqueues chunks into an `AudioPlayer` for playback.
 
