@@ -8,7 +8,7 @@ requires-python = ">=3.11"
 dependencies = [
     "pyzmq>=26",          # ZeroMQ IPC (low-latency inter-process communication)
     "pyside6>=6.7",       # Desktop UI framework (Qt for Python)
-    "live2d-py>=0.3",     # Live2D Cubism native SDK Python bindings
+    "live2d-py>=0.3; sys_platform == 'win32'",  # Live2D Cubism native SDK — Windows-only (no Linux wheels; sdist build needs unavailable Cubism SDK)
     "psutil>=6",          # System hardware monitoring
     "mss>=9",             # Fast screen capture
     "pillow>=10",         # mss BGRA → downscale → JPEG encode for vision API
