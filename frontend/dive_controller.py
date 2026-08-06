@@ -136,7 +136,7 @@ class EdgeDiveController(PetEvent):
     def _start_exit(self) -> None:
         """Pick the nearest edge and glide out of the screen, rotating so
         the head aims at the screen center as the body crosses the edge."""
-        screen_rect = self._screen_rect()
+        screen_rect = self._query_screen_rect()
         if screen_rect is None:
             return
         self._screen_rect = screen_rect
@@ -297,8 +297,16 @@ class EdgeDiveController(PetEvent):
 
     # ── Helpers ──
 
-    def _screen_rect(self) -> Optional[Tuple[float, float, float, float]]:
-        """Available geometry of the screen the pet currently sits on."""
+    def _query_screen_rect(self) -> Optional[Tuple[float, float, float, float]]:
+        """Available geometry of the screen the pet currently sits on.
+
+        Named `_query_*` because `_screen_rect` is already taken by the
+        instance attribute that caches the exit-time screen rect — a
+        shadowing collision here made ``self._screen_rect()`` resolve to
+        the None attribute and every dive evaluation raised
+        ``'NoneType' object is not callable`` (silently swallowed by the
+        EventManager, so the dive never started).
+        """
         screen = self._window.screen() or QGuiApplication.primaryScreen()
         if screen is None:
             return None
