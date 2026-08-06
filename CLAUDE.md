@@ -132,6 +132,7 @@ Frontend spawns backends as subprocesses via `subprocess.Popen(["python", "-m", 
 ## Testing Notes
 
 - Tests use `pytest` with `pytest-asyncio` for async tests.
+- CI runs on GitHub Actions (`.github/workflows/ci.yml`): pytest on ubuntu/windows × Python 3.12/3.14, plus a `build_release.py` packaging verification step. Tag pushes (`v*`) trigger `release.yml`, which builds the release ZIP and opens a draft GitHub Release.
 - `smoke_test.py` tests LLM response parsing, personality prompt building, and history management without pytest.
 - Monitor Backend tests (`tests/test_monitor_hw.py`, `test_monitor_screen.py`) mock psutil/mss via `unittest.mock.patch`; vision client tests use `httpx.MockTransport` — no live API calls.
 - Frontend logic tests are Qt-free: `test_sleep_logic.py` (pure helpers, deterministic `rng`), `test_dive_logic.py` (edge geometry, entry/exit targets, easing, deterministic `rng`), `test_windows_utils.py`, `test_wake_prompt.py` / `test_proactive_prompt.py` (prompt builders), `test_roast_vision.py` (mock vision client + capture).
