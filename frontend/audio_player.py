@@ -261,6 +261,15 @@ class AudioPlayer(QObject):
         offset = 0
         while offset < len(pcm):
             written = self._device.write(pcm[offset:])
+            if written < 0:
+                # Device write error (Qt: -1, e.g. audio device unplugged).
+                # Without this guard offset would decrease and the loop
+                # would spin forever, freezing the GUI thread.
+                logger.error(
+                    f"Audio device write error, dropping "
+                    f"{len(pcm) - offset} bytes"
+                )
+                break
             if written == 0:
                 # Device ring buffer is full — this is extremely rare at
                 # real-time playback pace. Drop the remainder to avoid

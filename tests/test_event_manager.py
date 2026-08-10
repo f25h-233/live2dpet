@@ -217,6 +217,34 @@ def test_wake_grace_only_on_end_edge():
     assert mgr.wake_grace_active()
 
 
+def test_wake_grace_registered_gate_blocks_proactive():
+    """The registration chain main.py performs must actually suppress events:
+    a wake edge opens the window → blocked_when={"wake_grace"} events are
+    held; after the grace expires they run again."""
+    clock = FakeClock()
+    window = StubWindow()
+    mgr = make_manager(clock, window=window)
+    # The exact wiring from frontend/main.py — nothing more. The event
+    # mirrors ProactiveController's gate set: sleeping blocks while asleep,
+    # wake_grace suppresses the accumulated edge on the first post-wake tick.
+    mgr.add_gate_provider("wake_grace", mgr.wake_grace_active)
+    ev = RecordingEvent(blocked_when=frozenset({"sleeping", "wake_grace"}))
+    mgr.register(ev)
+
+    # Edges accumulate while asleep (blocked by sleeping), then the wake
+    # edge opens the grace window (blocked by wake_grace).
+    window.live2d_widget.is_sleeping = True
+    mgr._tick()
+    assert ev.calls == []                     # asleep: blocked by sleeping
+    window.live2d_widget.is_sleeping = False
+    mgr._tick()
+    assert ev.calls == []                     # wake tick: blocked by grace
+
+    clock.advance(FakeConfig.monitor.proactive_wake_grace_s + 0.1)
+    mgr._tick()
+    assert len(ev.calls) == 1                 # grace expired → runs
+
+
 def test_tick_callbacks_run():
     mgr = make_manager(FakeClock())
     seen = []

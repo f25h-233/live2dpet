@@ -214,6 +214,12 @@ def main() -> None:
     event_manager = EventManager(config, window, chat, audio_player)
     event_manager.add_gate_provider("roasting", proactive.is_roast_collecting)
     event_manager.add_gate_provider("diving", dive.is_diving)
+    # Post-wake grace window (see event_manager.wake_grace_active): without
+    # this registration the sleeping gate's edge tracking runs but nothing
+    # ever consults it — edges accumulated during sleep would fire instantly.
+    event_manager.add_gate_provider(
+        "wake_grace", event_manager.wake_grace_active
+    )
     event_manager.register(sleep)
     event_manager.register(proactive)
     event_manager.register(dive)

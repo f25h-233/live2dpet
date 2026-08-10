@@ -230,6 +230,25 @@ def main() -> None:
 
             except zmq.Again:
                 continue
+            except (ValueError, TypeError, AttributeError) as e:
+                # Malformed frame from the client (bad JSON, non-object JSON,
+                # unknown/missing type, validation failure). One bad frame
+                # must not kill the process — and a REP socket MUST answer
+                # every request or its strict send/recv alternation breaks
+                # (EFSM on the next recv).
+                log.error(f"Malformed request, replying ERROR: {e}")
+                try:
+                    send_json(
+                        rep_socket,
+                        ControlMessage(
+                            type=MessageType.ERROR,
+                            sender="gsv",
+                            payload={"status": "malformed", "error": str(e)},
+                        ),
+                    )
+                except Exception as e2:
+                    log.error(f"Failed to reply ERROR: {e2}")
+                continue
 
     except KeyboardInterrupt:
         log.info("Keyboard interrupt received")

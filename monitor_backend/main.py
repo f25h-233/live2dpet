@@ -213,49 +213,58 @@ def main() -> None:
 
     try:
         while running[0]:
-            now = time.time()
+            try:
+                now = time.time()
 
-            # Periodic hardware stats broadcast
-            if now - last_hw_time >= config.monitor.hw_poll_interval_s:
-                stats, last_net = collect_hw_stats(last_net)
-                last_stats = stats
-                send_json(pub_socket, stats)
-                log.debug(
-                    f"Broadcast HW stats: cpu={stats.cpu_percent:.0f}%, "
-                    f"ram={stats.ram_percent:.0f}%, disk={stats.disk_percent:.0f}%"
-                )
-                last_hw_time = now
+                # Periodic hardware stats broadcast
+                if now - last_hw_time >= config.monitor.hw_poll_interval_s:
+                    stats, last_net = collect_hw_stats(last_net)
+                    last_stats = stats
+                    send_json(pub_socket, stats)
+                    log.debug(
+                        f"Broadcast HW stats: cpu={stats.cpu_percent:.0f}%, "
+                        f"ram={stats.ram_percent:.0f}%, disk={stats.disk_percent:.0f}%"
+                    )
+                    last_hw_time = now
 
-            # Periodic screenshot + analysis
-            if now - last_screenshot_time >= config.monitor.screenshot_interval_s:
-                if config.monitor.screenshot_enabled:
-                    request_event.set()
-                else:
-                    log.debug("Screenshot interval reached — disabled by config")
-                last_screenshot_time = now
+                # Periodic screenshot + analysis
+                if now - last_screenshot_time >= config.monitor.screenshot_interval_s:
+                    if config.monitor.screenshot_enabled:
+                        request_event.set()
+                    else:
+                        log.debug("Screenshot interval reached — disabled by config")
+                    last_screenshot_time = now
 
-            # Drain worker results and broadcast ScreenContext
-            while True:
-                try:
-                    ctx = result_queue.get_nowait()
-                except queue.Empty:
-                    break
+                # Drain worker results and broadcast ScreenContext
+                while True:
+                    try:
+                        ctx = result_queue.get_nowait()
+                    except queue.Empty:
+                        break
 
-                # Rule suggestion as fallback when vision produced none
-                if (
-                    config.monitor.context_suggestion_enabled
-                    and ctx.suggestion is None
-                    and last_stats is not None
-                ):
-                    ctx.suggestion = build_rule_suggestion(config.monitor, last_stats)
+                    # Rule suggestion as fallback when vision produced none
+                    if (
+                        config.monitor.context_suggestion_enabled
+                        and ctx.suggestion is None
+                        and last_stats is not None
+                    ):
+                        ctx.suggestion = build_rule_suggestion(
+                            config.monitor, last_stats
+                        )
 
-                send_json(pub_socket, ctx)
-                log.info(
-                    f"Broadcast ScreenContext: app={ctx.app_name!r}, "
-                    f"summary='{ctx.summary[:40]}', suggestion={ctx.suggestion!r}"
-                )
+                    send_json(pub_socket, ctx)
+                    log.info(
+                        f"Broadcast ScreenContext: app={ctx.app_name!r}, "
+                        f"summary='{ctx.summary[:40]}', suggestion={ctx.suggestion!r}"
+                    )
 
-            time.sleep(0.5)
+                time.sleep(0.5)
+            except Exception as e:
+                # One bad iteration (HW collection, broadcast, ...) must not
+                # kill the PUB loop — log and continue; the frontend treats
+                # a broadcast gap as a liveness signal anyway.
+                log.error(f"Broadcast iteration failed: {e}", exc_info=True)
+                time.sleep(0.5)
 
     except KeyboardInterrupt:
         log.info("Keyboard interrupt received")

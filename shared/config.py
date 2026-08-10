@@ -287,8 +287,15 @@ def load_config(config_path: Optional[str | Path] = None) -> AppConfig:
     return config
 
 
+# Keys injected from LIVE2DPET_* env vars by the last load_config() call.
+# save_config() consults this so secrets provided via environment variables
+# (env-only setups) are never persisted back into config.yaml in plaintext.
+_env_injected_keys: set[tuple[str, str]] = set()
+
+
 def _apply_env_overrides(raw: dict) -> None:
     """Overlay environment variables onto raw config dict."""
+    _env_injected_keys.clear()
     env_map = {
         "LIVE2DPET_LLM_API_KEY":       ("llm", "api_key"),
         "LIVE2DPET_VISION_API_KEY":     ("monitor", "vision_api_key"),
@@ -308,6 +315,7 @@ def _apply_env_overrides(raw: dict) -> None:
         value = os.environ.get(env_var)
         if value:
             raw.setdefault(section, {})[key] = value
+            _env_injected_keys.add((section, key))
 
 
 def _resolve_paths(config: AppConfig, project_root: Path) -> None:
@@ -357,6 +365,12 @@ def save_config(config: AppConfig, config_path: Optional[str | Path] = None) -> 
 
     # Dump model to dict
     data = config.model_dump()
+
+    # Drop keys that came from environment variables — an env-only setup
+    # must not leak API keys into config.yaml the first time settings are
+    # saved. Keys the user typed into config.yaml itself are preserved.
+    for section, key in _env_injected_keys:
+        data.get(section, {}).pop(key, None)
 
     # Convert absolute paths back to project-relative so the config file
     # stays portable and doesn't embed machine-specific absolute paths.
