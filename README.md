@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/f25h-233/live2dpet/actions/workflows/ci.yml/badge.svg)](https://github.com/f25h-233/live2dpet/actions/workflows/ci.yml)
 
-一个基于 Live2D Cubism 的桌面宠物应用，支持 LLM 对话、情感感知语音合成、系统监控、屏幕视觉分析、随机睡眠与主动搭话。当前版本 **v4.8.16 "Crimson Sakura"**。
+一个基于 Live2D Cubism 的桌面宠物应用，支持 LLM 对话、情感感知语音合成、系统监控、屏幕视觉分析、随机睡眠与主动搭话。
 
 A desktop companion with a Live2D Cubism avatar, LLM-powered conversation (emotion-aware responses), emotion-driven TTS, system monitoring, screen vision analysis, random sleep, and proactive ambient comments.
 
