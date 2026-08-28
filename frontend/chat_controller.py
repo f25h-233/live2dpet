@@ -75,6 +75,11 @@ class ChatController:
         self._chat_pending_since = 0.0
         self._tts_pending_since = 0.0
         self._tts_audio_id = ""  # id of the current TTS stream (GSV echoes it in chunk headers)
+        # Single-slot TTS queue: a ChatDone that lands while the previous
+        # sentence's TTSRequest is still pending queues the line here
+        # (latest wins) instead of dropping it — input is re-enabled at
+        # ChatDone, so the user can send a new message mid-speech.
+        self._queued_tts: tuple[str, str] | None = None
         # Proactive/wake replies also arrive on the LLM REQ socket — these
         # flags tell poll_chat which kind of ChatDone is being consumed.
         self._proactive_pending = False
@@ -231,6 +236,7 @@ class ChatController:
         elif name == "gsv":
             self._pending_tts_request = False
             self._tts_pending_since = 0.0
+            self._queued_tts = None  # the backend died — a queued line is stale
             self._audio_player.reset()
             self.recreate_gsv_socket()
 
@@ -404,6 +410,7 @@ class ChatController:
             self._tts_pending_since = 0.0
             self._audio_player.reset()
             self.recreate_gsv_socket()
+            self._flush_queued_tts()
             return
 
         # 1. Drain ALL queued PUB chunks (not just one per tick)
@@ -426,15 +433,20 @@ class ChatController:
                 # Chunks can still be in flight on the PUB channel when
                 # AudioEnd arrives — drain once more so nothing is lost.
                 self._drain_audio_chunks()
+                # A line queued while the previous TTS was pending can go
+                # now that the REQ socket is free.
+                self._flush_queued_tts()
             elif msg.type == MessageType.ERROR:
                 logger.warning(f"TTS error: {msg.payload}")
                 self._pending_tts_request = False
                 self._tts_pending_since = 0.0
                 self._audio_player.reset()
+                self._flush_queued_tts()
             else:
                 logger.warning(f"Unexpected GSV response type: {msg.type}")
                 self._pending_tts_request = False
                 self._tts_pending_since = 0.0
+                self._flush_queued_tts()
         except zmq.Again:
             pass
         except Exception as e:
@@ -443,6 +455,7 @@ class ChatController:
             self._tts_pending_since = 0.0
             self._audio_player.reset()
             self.recreate_gsv_socket()
+            self._flush_queued_tts()
 
     # ── TTS / audio internals ──
 
@@ -451,10 +464,22 @@ class ChatController:
 
         Called after ChatDone is received. Audio chunks arrive via the
         gsv_audio_socket (SUB), and the final AudioEnd arrives via gsv_socket (REQ).
+
+        If a TTS request is already pending (the previous sentence hasn't
+        finished yet — ChatDone re-enables input while TTS is still
+        playing), the line is queued in a single slot (latest wins) and
+        sent as soon as the current request clears the REQ socket —
+        otherwise this sentence would be permanently silent (the old code
+        just returned, dropping it).
         """
         if self._pending_tts_request:
-            logger.debug("TTS already pending, skipping")
+            self._queued_tts = (text, emotion)
+            logger.debug("TTS already pending — queued line for later")
             return
+        self._send_tts(text, emotion)
+
+    def _send_tts(self, text: str, emotion: str) -> None:
+        """Send a TTSRequest now — the GSV REQ socket is free."""
         # Reset the player between TTS sessions. send_user_chat does this
         # for user chats, but proactive/wake/roast streams bypass it — after
         # the first stream completes, the stale _stream_ended flag makes
@@ -475,6 +500,21 @@ class ChatController:
             )
         except Exception as e:
             logger.error(f"Failed to send TTSRequest: {e}")
+
+    def _flush_queued_tts(self) -> None:
+        """Send the queued line once the GSV REQ socket is free.
+
+        Called from every path that clears _pending_tts_request (AudioEnd,
+        ERROR, timeout, exception). If the send fails (backend down again)
+        the line is dropped — the 120 s timeout resets the socket and the
+        pet recovers on the next request.
+        """
+        if self._queued_tts is None:
+            return
+        text, emotion = self._queued_tts
+        self._queued_tts = None
+        logger.info("Sending queued TTS line")
+        self._send_tts(text, emotion)
 
     def _on_audio_finished(self):
         """Hide the chat bubble shortly after audio playback completes.
