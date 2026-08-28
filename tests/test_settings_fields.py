@@ -30,6 +30,28 @@ EXPECTED_COUNTS = {
     "monitor": 13,
 }
 
+# Config fields deliberately kept OUT of the settings dialog — geometry /
+# platform / interaction internals that are window- or code-level concerns,
+# non-editable technical mappings, [DEV] roast features, rule thresholds.
+# Adding a config field here requires EITHER a FIELDS row OR an entry in
+# this table (test_every_editable_config_field_has_ui_row goes red otherwise).
+NON_UI_FIELDS = {
+    "frontend": {
+        "window_width", "window_height", "pet_scale", "frameless",
+        "transparent_background", "click_to_chat", "drag_enabled",
+        "idle_motion_interval_s", "idle_speech_enabled",
+        "click_sound_path", "click_sound_cooldown_s",
+    },
+    "llm": set(),
+    "gsv": {"cosyvoice_model_dir", "emotion_styles"},
+    "monitor": {
+        "context_analysis_prompt", "proactive_cpu_high_threshold",
+        "proactive_battery_low_threshold", "proactive_wake_grace_s",
+        "dev_roast_vision", "roast_collect_min_s", "roast_collect_max_s",
+        "suggestion_ram_threshold", "suggestion_disk_threshold",
+    },
+}
+
 
 @pytest.fixture(scope="module")
 def qapp():
@@ -145,3 +167,29 @@ def test_tts_engine_toggles_panels(qapp):
     combo.setCurrentIndex(combo.findData("gptsovits"))
     assert not dialog._tts_panels["gptsovits"].isHidden()
     assert dialog._tts_panels["cosyvoice"].isHidden()
+
+
+def test_every_editable_config_field_has_ui_row():
+    """Reverse of test_fields_match_config_models: a config field added to
+    an editable section must either get a FIELDS row or be listed in
+    NON_UI_FIELDS — otherwise this test goes red."""
+    config = AppConfig()
+    ui_keys = {(spec.section, spec.key) for spec in FIELDS}
+    for section in EXPECTED_COUNTS:
+        model = getattr(config, section)
+        for key in model.model_fields:
+            assert (section, key) in ui_keys or key in NON_UI_FIELDS[section], \
+                f"{section}.{key}: added to config but no FIELDS row and no NON_UI_FIELDS entry"
+
+
+def test_non_ui_list_is_exact_complement():
+    """NON_UI_FIELDS must be exactly the config-minus-FIELDS complement — a
+    field that gained a UI row must drop out of the exclusion list."""
+    config = AppConfig()
+    ui_keys = {(spec.section, spec.key) for spec in FIELDS}
+    for section in EXPECTED_COUNTS:
+        model = getattr(config, section)
+        model_keys = set(model.model_fields)
+        ui_in_section = {key for (sec, key) in ui_keys if sec == section}
+        assert NON_UI_FIELDS[section] == model_keys - ui_in_section, \
+            f"{section}: NON_UI_FIELDS drifted from the config-FIELDS complement"
