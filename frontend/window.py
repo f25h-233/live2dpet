@@ -261,6 +261,7 @@ class PetWindow(QMainWindow):
                     # and right-click cancels instead of opening the menu
                     if event.button() == Qt.RightButton:
                         self.exit_resize_mode(confirmed=False)
+                        return True  # consume — don't let the press click the pet
                 elif event.button() == Qt.LeftButton:
                     self._dragging_window = True
                     self._drag_start_pos = event.globalPosition().toPoint()
@@ -268,6 +269,12 @@ class PetWindow(QMainWindow):
                     # Don't consume — let widget handle model interaction too
                 elif event.button() == Qt.RightButton:
                     self._on_right_click(event.globalPosition().toPoint())
+                    # Consume the press: the menu opens inside _on_right_click,
+                    # and without this the same press falls through to
+                    # Live2DWidget.mousePressEvent, which emits clicked for
+                    # ANY button → sound + motion + chat input after every
+                    # right-click menu (双重触发).
+                    return True
 
             # ── Mouse move: move window during drag ──
             elif etype == QEvent.MouseMove:

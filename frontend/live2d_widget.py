@@ -853,9 +853,12 @@ class Live2DWidget(QOpenGLWidget):
         ):
             self._model.Drag(x, y)
 
-        # Always emit clicked regardless of model state or hit-test —
-        # the chat input bar must be accessible on every click.
-        self.clicked.emit(x, y)
+        # Only LEFT clicks are "clicks" — right-clicks open the context menu
+        # (consumed by PetWindow's event filter; this is defense in depth).
+        if event.button() == Qt.LeftButton:
+            # Always emit clicked regardless of model state or hit-test —
+            # the chat input bar must be accessible on every click.
+            self.clicked.emit(x, y)
 
     def mouseMoveEvent(self, event) -> None:
         """Handle mouse move — update eye tracking.
