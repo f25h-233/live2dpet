@@ -42,3 +42,6 @@ gsv_backend/voices/*.mp3
 .claude/
 .nezha/
 
+
+# ── 计划/审计/冒烟文档（不入库；SDD 计划存本地）──
+docs/
