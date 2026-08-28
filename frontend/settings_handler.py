@@ -11,12 +11,23 @@ split into domain modules.
 
 import logging
 import os
+import time
 from pathlib import Path
 
+from PySide6.QtCore import QTimer
+
+from frontend.process_manager import probe_backend_health
 from frontend.settings_window import SettingsDialog
 from shared.config import save_config
 
 logger = logging.getLogger(__name__)
+
+# Async backend-readiness verification (settings hot-apply): poll the
+# reborn backend's health port on a QTimer instead of blocking the Qt main
+# thread in a synchronous wait (which froze the UI for up to 15 s per
+# backend).
+HEALTH_POLL_INTERVAL_MS = 250
+BACKEND_HEALTH_WAIT_S = 15.0
 
 
 class SettingsHandler:
@@ -32,17 +43,25 @@ class SettingsHandler:
         proactive: ProactiveController — its monitor cache is cleared when
                    the monitor backend hot-restarts.
         proc_manager: ProcessManager — spawns/restarts backend subprocesses.
-        wait_for_backends: process_manager.wait_for_backends — blocks until
-                           a reborn backend answers PONG (bounded).
+
+    Backend readiness after a hot-restart is verified asynchronously: a
+    QTimer polls ``probe_backend_health`` every HEALTH_POLL_INTERVAL_MS
+    until PONG or a BACKEND_HEALTH_WAIT_S deadline — never a synchronous
+    blocking wait on the Qt main thread.
     """
 
-    def __init__(self, window, config, chat, proactive, proc_manager, wait_for_backends):
+    def __init__(self, window, config, chat, proactive, proc_manager):
         self._window = window
         self._config = config
         self._chat = chat
         self._proactive = proactive
         self._proc_manager = proc_manager
-        self._wait_for_backends = wait_for_backends
+        # Backend readiness after a hot-restart is verified asynchronously
+        # (QTimer polling) so the settings dialog never freezes the UI.
+        self._health_timer = QTimer()
+        self._health_timer.setInterval(HEALTH_POLL_INTERVAL_MS)
+        self._health_timer.timeout.connect(self._poll_backend_health)
+        self._pending_health: dict[str, float] = {}  # name -> deadline (monotonic)
 
     def show(self):
         """Open the settings dialog with current config values."""
@@ -183,12 +202,42 @@ class SettingsHandler:
                     # clear it so nothing edge-triggers on stale readings.
                     self._proactive.reset_cache()
                     self._proc_manager.restart("monitor_backend")
-                # Block until the reborn backend answers PONG on its health
-                # port (bounded — never hangs the UI forever).
-                self._wait_for_backends(config, names=[name])
+                # Verify the reborn backend answers PONG asynchronously —
+                # never block the Qt main thread waiting for it.
+                self._wait_backend_async([name])
 
         # ── Free-resize mode: user clicked "自由调整形象大小" ──
         # Settings were already applied/saved above; now the pet goes into
         # adjustment mode (wheel / corner handle, "确定" to confirm).
         if dialog.resize_mode_requested():
             self._window.enter_resize_mode()
+
+    def _wait_backend_async(self, names: list) -> None:
+        """Start async health polling for freshly restarted backends.
+
+        The UI returns to the event loop immediately; each name is probed
+        every HEALTH_POLL_INTERVAL_MS until it answers PONG or its
+        BACKEND_HEALTH_WAIT_S deadline passes.
+        """
+        deadline = time.monotonic() + BACKEND_HEALTH_WAIT_S
+        for name in names:
+            self._pending_health[name] = deadline
+        if not self._health_timer.isActive():
+            self._health_timer.start()
+
+    def _poll_backend_health(self) -> None:
+        """One poll round: drop names that answer PONG or passed their
+        deadline; stop the timer when nothing is pending."""
+        now = time.monotonic()
+        for name in list(self._pending_health):
+            if probe_backend_health(self._config, name):
+                del self._pending_health[name]
+                logger.info(f"Backend '{name}' is up (health PONG)")
+            elif now >= self._pending_health[name]:
+                del self._pending_health[name]
+                logger.warning(
+                    f"Backend '{name}' still not answering after "
+                    f"{BACKEND_HEALTH_WAIT_S:.0f}s — continuing anyway"
+                )
+        if not self._pending_health:
+            self._health_timer.stop()

@@ -75,18 +75,25 @@ class ProcessManager:
             self._start_one(module)
 
     def _start_one(self, module: str) -> None:
-        """Launch a single backend module as a subprocess."""
+        """Launch a single backend module as a subprocess.
+
+        Backend stdout/stderr are appended to ``logs/backend_<module>.log``
+        (merged via stderr=STDOUT) instead of DEVNULL — a backend that dies
+        at import time leaves a diagnosable trace instead of failing silent.
+        """
         try:
+            log_path = self._project_root / "logs" / f"backend_{module}.log"
+            log_path.parent.mkdir(parents=True, exist_ok=True)
             proc = subprocess.Popen(
                 [self._python, "-m", f"{module}.main"],
                 cwd=str(self._project_root),
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                # Don't use creationflags for detached console —
-                # processes are managed by us, not by the user.
+                # Popen closes the file object in the parent after spawning;
+                # the child keeps its own handle and appends until exit.
+                stdout=open(log_path, "a", encoding="utf-8", errors="replace"),
+                stderr=subprocess.STDOUT,
             )
             self._processes[module] = proc
-            logger.info(f"Started {module} (PID={proc.pid})")
+            logger.info(f"Started {module} (PID={proc.pid}, log={log_path})")
         except Exception as e:
             logger.error(f"Failed to start {module}: {e}")
 
@@ -211,6 +218,51 @@ class ProcessManager:
 # Backend readiness probing
 # ──────────────────────────────────────────────
 
+def probe_backend_health(config, name: str) -> bool:
+    """Single-shot health probe: True iff ``name`` answers PONG once.
+
+    Bounded by the socket RCVTIMEO (500 ms) — no polling loop here. The
+    settings hot-apply path polls this on a QTimer so the UI never freezes
+    while a reborn backend comes up (the old synchronous wait_for_backends
+    blocked the Qt main thread up to 15 s per backend).
+    """
+    ports = {
+        "llm": config.zeromq.llm_health_port,
+        "gsv": config.zeromq.gsv_health_port,
+        "monitor": config.zeromq.monitor_health_port,
+    }
+    port = ports.get(name)
+    if port is None:
+        return False
+    try:
+        sock = create_socket(
+            zmq.REQ,
+            f"tcp://127.0.0.1:{port}",
+            bind=False,
+            send_timeout_ms=500,
+            recv_timeout_ms=500,
+            linger_ms=200,
+        )
+        try:
+            send_json(
+                sock,
+                ControlMessage(
+                    type=MessageType.PING,
+                    sender="frontend",
+                    timestamp=time.time(),
+                ),
+            )
+            reply = recv_json(sock)
+            return reply.type == MessageType.PONG
+        finally:
+            try:
+                sock.close()
+            except Exception:
+                pass
+    except Exception:
+        return False
+
+
 def wait_for_backends(
     config,
     names: Optional[list[str]] = None,
@@ -241,37 +293,9 @@ def wait_for_backends(
     remaining = set(backends)
     while remaining and time.monotonic() < deadline:
         for name in list(remaining):
-            try:
-                sock = create_socket(
-                    zmq.REQ,
-                    f"tcp://127.0.0.1:{backends[name]}",
-                    bind=False,
-                    send_timeout_ms=500,
-                    recv_timeout_ms=500,
-                    linger_ms=200,
-                )
-                try:
-                    send_json(
-                        sock,
-                        ControlMessage(
-                            type=MessageType.PING,
-                            sender="frontend",
-                            timestamp=time.time(),
-                        ),
-                    )
-                    reply = recv_json(sock)
-                    if reply.type == MessageType.PONG:
-                        remaining.remove(name)
-                        logger.info(f"Backend '{name}' is up (health PONG)")
-                except (zmq.Again, zmq.ZMQError, ValueError):
-                    pass  # not up yet — retry next round
-                finally:
-                    try:
-                        sock.close()
-                    except Exception:
-                        pass
-            except Exception:
-                pass
+            if probe_backend_health(config, name):
+                remaining.remove(name)
+                logger.info(f"Backend '{name}' is up (health PONG)")
         if remaining:
             time.sleep(0.25)
     if remaining:

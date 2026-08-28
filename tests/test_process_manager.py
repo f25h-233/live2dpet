@@ -6,6 +6,7 @@ timeout path completes in milliseconds, not 15s.
 """
 
 import subprocess
+import threading
 from types import SimpleNamespace
 
 import pytest
@@ -250,3 +251,92 @@ def test_wait_for_backends_timeout_warns(monkeypatch, caplog):
 
     assert "still not answering" in caplog.text
     assert "llm" in caplog.text  # warning lists sorted(remaining) names
+
+
+# ── probe_backend_health ──
+
+
+class HealthReplier:
+    """Real REP socket answering PING->PONG on a tcp port (daemon thread)."""
+
+    def __init__(self, ctx):
+        self.sock = ctx.socket(zmq.REP)
+        self.sock.bind("tcp://127.0.0.1:*")
+        endpoint = self.sock.getsockopt(zmq.LAST_ENDPOINT).decode()
+        self.port = int(endpoint.rsplit(":", 1)[1])
+        self._t = threading.Thread(target=self._serve, daemon=True)
+        self._t.start()
+
+    def _serve(self):
+        try:
+            while True:
+                pm.recv_json(self.sock)
+                pm.send_json(
+                    self.sock,
+                    ControlMessage(type=MessageType.PONG, sender="test", timestamp=0.0),
+                )
+        except zmq.ZMQError:
+            pass
+
+    def close(self):
+        try:
+            self.sock.close()
+        except zmq.ZMQError:
+            pass
+
+
+def test_probe_backend_health_pong():
+    """A live health REP must answer True; a dead port must answer False."""
+    ctx = zmq.Context()
+    replier = HealthReplier(ctx)
+    # Grab a port that is definitely not listening: bind then close.
+    dead = ctx.socket(zmq.REP)
+    dead.bind("tcp://127.0.0.1:*")
+    dead_port = int(
+        dead.getsockopt(zmq.LAST_ENDPOINT).decode().rsplit(":", 1)[1]
+    )
+    dead.close()
+    config = SimpleNamespace(
+        zeromq=SimpleNamespace(
+            llm_health_port=replier.port,
+            gsv_health_port=dead_port,  # nothing listens here -> must fail
+            monitor_health_port=0,
+        )
+    )
+    try:
+        assert pm.probe_backend_health(config, "llm") is True
+        assert pm.probe_backend_health(config, "gsv") is False
+        assert pm.probe_backend_health(config, "nope") is False  # unknown name
+    finally:
+        replier.close()
+        ctx.term()
+
+
+def test_start_one_writes_backend_log_file(tmp_path, monkeypatch):
+    """Backend stdout/stderr must land in logs/backend_<module>.log
+    (merged), not DEVNULL — an import-time crash leaves a diagnosable trace."""
+    manager = pm.ProcessManager()
+    monkeypatch.setattr(manager, "_project_root", tmp_path)
+    captured = {}
+
+    class FakePopen:
+        def __init__(self, *args, **kwargs):
+            self.pid = 1234  # real Popen exposes pid; _start_one logs it
+            captured["args"] = args
+            captured["kwargs"] = kwargs
+
+        def poll(self):
+            return None
+
+    monkeypatch.setattr(pm.subprocess, "Popen", FakePopen)
+    manager._start_one("llm_backend")
+    kwargs = captured["kwargs"]
+    assert kwargs["stderr"] == pm.subprocess.STDOUT, \
+        "stderr must merge into the same log file"
+    out = kwargs["stdout"]
+    log_path = tmp_path / "logs" / "backend_llm_backend.log"
+    assert out.name == str(log_path)
+    out.write("boot trace line\n")  # text mode — encoding already set at open
+    out.flush()
+    out.close()
+    assert log_path.read_text(encoding="utf-8") == "boot trace line\n"

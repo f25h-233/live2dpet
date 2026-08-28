@@ -283,7 +283,7 @@ def main() -> None:
     event_manager.start()
 
     settings = SettingsHandler(
-        window, config, chat, proactive, proc_manager, wait_for_backends
+        window, config, chat, proactive, proc_manager
     )
 
     # ── System Tray ──
