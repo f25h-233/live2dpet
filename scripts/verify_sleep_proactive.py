@@ -205,8 +205,9 @@ def main(depth=0, grace_s=10.0, interval_s=3.0):
         return 1
 
     # 3. THE ASSERTION: while asleep, no proactive may be sent. Ticks run
-    #    every 3s — watch 12s for blocked ticks. If the pet naturally wakes
-    #    mid-window the observation is inconclusive -> retry the scenario.
+    #    every interval_s — watch interval_s*4 for blocked ticks. If the pet
+    #    naturally wakes mid-window the observation is inconclusive -> retry
+    #    the scenario.
     retry = False
     deadline = time.time() + interval_s * 4
     while time.time() < deadline:
@@ -223,7 +224,7 @@ def main(depth=0, grace_s=10.0, interval_s=3.0):
     if retry:
         log.close()
         print("RETRY: waiting for the next sleep episode...")
-        return main(depth + 1)  # re-run the whole scenario (pet must re-sleep)
+        return main(depth + 1, grace_s, interval_s)  # re-run with the same timing (pet must re-sleep)
     if not failures:
         print(f"PASS: no proactive sent during sleep ({interval_s * 4:.0f}s, several ticks blocked)")
 
@@ -243,9 +244,9 @@ def main(depth=0, grace_s=10.0, interval_s=3.0):
         print("FAIL: no 'Pet woke up (startled=True)' within 10s of the click")
 
     # 5. Contrast: now awake, the pending edge must NOT fire immediately —
-    #    the wake-grace window (proactive_wake_grace_s, default 10s) holds
-    #    it so the pet is visibly awake before it speaks. Assert 8s of
-    #    silence (well inside the 10s grace), then the fire.
+    #    the wake-grace window (proactive_wake_grace_s) holds it so the pet
+    #    is visibly awake before it speaks. Assert grace_s-2s of silence
+    #    (well inside the grace window), then the fire.
     deadline = time.time() + max(2.0, grace_s - 2.0)
     while time.time() < deadline:
         new = log.read_new()
