@@ -115,7 +115,11 @@ class FakeWindow:
         return self.dims[1]
 
     def _resize_keeping_center(self, w, h):
+        # mirror window.py: keep the center fixed while resizing
+        cx = self.pos[0] + self.dims[0] // 2
+        cy = self.pos[1] + self.dims[1] // 2
         self.dims = (w, h)
+        self.pos = (cx - w // 2, cy - h // 2)
 
     def hide_chat_input(self):
         pass
@@ -164,3 +168,22 @@ def test_query_screen_rect_method_is_not_shadowed():
     dive, _ = make_controller()
     rect = dive._query_screen_rect()
     assert rect == (0, 0, 1920, 1080)
+
+
+def test_exit_glide_starts_at_post_swap_position(qapp):
+    """Frame 1 of the exit glide must use the position AFTER the w/h swap.
+
+    The swap is center-anchored, so on a non-square canvas (400x500 ->
+    500x400) the window moves from (100,100) to (50,150). Starting the
+    glide from the pre-swap corner would visibly jump the window back by
+    (w-h)/2 on frame 1.
+    """
+    dive, window = make_controller()
+    try:
+        dive._start_exit()
+        assert dive._anim_from_pos.x() == 50, \
+            f"glide starts at the pre-swap corner: {dive._anim_from_pos.x()}"
+        assert dive._anim_from_pos.y() == 150
+        assert dive._state == "exiting"
+    finally:
+        dive.on_shutdown()

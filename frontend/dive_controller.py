@@ -148,12 +148,18 @@ class EdgeDiveController(PetEvent):
 
         widget = self._window.live2d_widget
         self._apply_rotation_dims(angle)
+        # `_apply_rotation_dims` swaps the window w/h center-anchored,
+        # which MOVES the top-left corner on non-square canvases. Re-read
+        # the geometry AFTER the swap so the glide starts from the real
+        # position — the pre-swap corner would make frame 1 visibly jump
+        # back by (w−h)/2.
+        win_after = self._window.frameGeometry()
         # Don't let the pet run off with an open input bar or lingering bubble
         self._window.hide_chat_input()
         self._window.chat_bubble.dismiss_after_ms(0)
         widget.set_eye_tracking(False)  # Drag pose resets to neutral
         self._begin_anim(
-            from_pos=(win.x(), win.y()),
+            from_pos=(win_after.x(), win_after.y()),
             to_pos=target,
             from_angle=0.0,
             to_angle=angle,
