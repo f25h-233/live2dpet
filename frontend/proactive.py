@@ -78,10 +78,10 @@ class ProactiveController(PetEvent):
         self._roast_timer: QTimer | None = None
         self._roast_samples: list = []
         # [DEV] dev_roast_vision: daemon worker running roast_vision.collect_*;
-        # results are extended into _roast_vision_results by the worker and read
-        # once at finalize (GIL makes the single extend atomic for our reader)
+        # results are written into the per-round closure list (see
+        # request_roast_now) and read once at finalize — never shared
+        # between rounds, so a late worker can't pollute the next roast.
         self._roast_vision_thread: threading.Thread | None = None
-        self._roast_vision_results: list = []
         self._roast_vision_waiting = False
         self._roast_vision_deadline = 0.0
 
@@ -243,7 +243,12 @@ class ProactiveController(PetEvent):
         # during the window, in a daemon worker (reuses monitor_backend
         # modules — no protocol/socket changes). Snapshot the config so a
         # concurrent settings-dialog save can't mutate fields mid-collection.
-        self._roast_vision_results = []
+        # Results land in a per-round LOCAL list captured by the worker
+        # closure: the daemon may outlive the collection window (deadline
+        # hit), and a quick second roast must never inherit the previous
+        # round's late summaries (they used to share one instance list).
+        vision_results: list = []
+        self._roast_vision_thread = None
         self._roast_vision_waiting = False
         self._roast_vision_deadline = 0.0
         if self._config.monitor.dev_roast_vision and self._config.monitor.vision_api_key:
@@ -251,7 +256,7 @@ class ProactiveController(PetEvent):
 
             def _run_roast_vision():
                 try:
-                    self._roast_vision_results.extend(
+                    vision_results.extend(
                         collect_roast_vision_shots(
                             monitor_cfg,
                             window_s,
@@ -275,7 +280,8 @@ class ProactiveController(PetEvent):
             finishes or ROAST_VISION_MAX_WAIT_S passes, then finalize with
             whatever completed — the Qt main thread is never blocked.
             """
-            if self._roast_vision_waiting:
+            was_waiting = self._roast_vision_waiting
+            if was_waiting:
                 if (
                     self._roast_vision_thread is not None
                     and self._roast_vision_thread.is_alive()
@@ -285,7 +291,7 @@ class ProactiveController(PetEvent):
                 if self._roast_vision_thread is not None and self._roast_vision_thread.is_alive():
                     logger.warning(
                         "Roast vision deadline hit — sending with "
-                        f"{len(self._roast_vision_results)} completed shot(s)"
+                        f"{len(vision_results)} completed shot(s)"
                     )
                 self._roast_vision_waiting = False
 
@@ -294,11 +300,14 @@ class ProactiveController(PetEvent):
                 return
 
             if (
-                self._roast_vision_thread is not None
+                not was_waiting  # arm the bounded wait only once, on window expiry
+                and self._roast_vision_thread is not None
                 and self._roast_vision_thread.is_alive()
                 and self._config.monitor.dev_roast_vision
             ):
-                # Window expired but vision still running — bounded wait.
+                # Window expired but vision still running — bounded wait
+                # (a worker still alive at the deadline finalizes with the
+                # partial set below instead of re-arming forever).
                 self._roast_vision_waiting = True
                 self._roast_vision_deadline = time.monotonic() + ROAST_VISION_MAX_WAIT_S
                 return
@@ -313,7 +322,7 @@ class ProactiveController(PetEvent):
                 app_name = fresh_screen.app_name
             context = self._build_context(self._latest_hw, fresh_screen, app_name)
             # [DEV] append completed vision summaries (may be zero)
-            vision_part = build_vision_context_part(list(self._roast_vision_results))
+            vision_part = build_vision_context_part(list(vision_results))
             if vision_part:
                 context = context + vision_part
             try:
@@ -321,7 +330,7 @@ class ProactiveController(PetEvent):
                 logger.info(
                     f"Manual proactive sent: window={window_s:.1f}s "
                     f"samples={len(self._roast_samples)} app={app_name!r} "
-                    f"vision_shots={len(self._roast_vision_results)}"
+                    f"vision_shots={len(vision_results)}"
                 )
             except Exception as e:
                 logger.error(f"Failed to send manual proactive ChatRequest: {e}")

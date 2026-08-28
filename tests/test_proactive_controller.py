@@ -17,6 +17,7 @@ import zmq
 from PySide6.QtCore import QTimer
 
 from frontend.proactive import ProactiveController
+from monitor_backend.vision_client import VisionResult
 from shared.protocol import HWStats, MessageType, ScreenContext
 
 
@@ -33,6 +34,11 @@ class FakeMonitorConfig:
     roast_collect_max_s = 10.0
     dev_roast_vision = False
     vision_api_key = ""
+
+    def model_copy(self, *, deep=False):
+        import copy
+
+        return copy.copy(self)  # stand-in for pydantic model_copy()
 
 
 class FakeLLMConfig:
@@ -107,6 +113,22 @@ class StubChat:
 class StubAudio:
     def is_playing(self):
         return False
+
+
+class FakeThread:
+    """Controllable stand-in for threading.Thread — the test drives the
+    target manually and flips is_alive() to simulate worker completion."""
+
+    def __init__(self, target, daemon=False, name=""):
+        self.target = target
+        self.daemon = daemon
+        self.alive = False
+
+    def start(self):
+        self.alive = True
+
+    def is_alive(self):
+        return self.alive
 
 
 def make_controller(socket_messages=None, window=None, chat=None):
@@ -302,3 +324,111 @@ def test_roast_now_finalize_sends_fresh_context(monkeypatch):
     assert "CPU 30%" in context
     assert not controller.is_roast_collecting()
     assert controller._window.input_enabled is False  # re-enabled on send completion, not here
+
+
+def test_roast_vision_late_worker_does_not_leak_into_next_round(monkeypatch):
+    """[DEV] dev_roast_vision regression: a daemon worker that outlives its
+    collection window used to extend a shared instance list — a quick second
+    roast picked up the previous round's late summaries. Results must be
+    per-round (closure-local), so late writes are invisible to the next
+    round's context."""
+    controller = make_controller(
+        [hw_frame(cpu_percent=30.0, ram_percent=40.0, disk_percent=50.0)]
+    )
+    controller._config.monitor.dev_roast_vision = True
+    controller._config.monitor.vision_api_key = "sk-test"
+    chat = controller._chat
+    controller.poll_monitor()
+    monkeypatch.setattr(
+        "frontend.proactive.get_foreground_window_title", lambda: "Code Editor"
+    )
+    monkeypatch.setattr(random, "uniform", lambda a, b: 0.0)  # zero-length window
+
+    threads = []
+
+    def fake_thread(target=None, daemon=False, name=""):
+        t = FakeThread(target, daemon=daemon, name=name)
+        threads.append(t)
+        return t
+
+    monkeypatch.setattr("frontend.proactive.threading.Thread", fake_thread)
+
+    calls = {"n": 0}
+
+    def fake_collect(monitor_cfg, window_s, deadline=None):
+        calls["n"] += 1
+        return [VisionResult(summary=f"轮{calls['n']}")]
+
+    monkeypatch.setattr("frontend.proactive.collect_roast_vision_shots", fake_collect)
+
+    # Round 1: window expires while the worker is still alive → bounded wait.
+    controller.request_roast_now()
+    assert len(threads) == 1
+    worker1 = threads[0]
+    assert worker1.alive is True
+    controller._roast_timer.timeout.emit()
+    assert controller._roast_vision_waiting is True
+
+    # Worker completes → finalize round 1 with its summaries.
+    worker1.target()
+    worker1.alive = False
+    controller._roast_timer.timeout.emit()
+    assert len(chat.sent) == 1
+    assert "屏幕观察1：轮1" in chat.sent[0][0]
+
+    # Round 2 starts while round 1's daemon may still be lingering —
+    # its late write must NOT appear in round 2's context.
+    controller.request_roast_now()
+    assert len(threads) == 2
+    worker2 = threads[1]
+    worker1.target()      # round-1 worker finishes late (→ 轮2, into round-1 list)
+    worker2.target()      # round-2 worker completes (→ 轮3, into round-2 list)
+    worker2.alive = False
+    controller._roast_timer.timeout.emit()
+
+    assert len(chat.sent) == 2
+    context2 = chat.sent[1][0]
+    assert "屏幕观察1：轮2" not in context2  # round-1 straggler must not leak
+    assert "屏幕观察1：轮3" in context2
+
+
+def test_roast_vision_deadline_sends_partial_results(monkeypatch):
+    """[DEV] dev_roast_vision: when the deadline passes with the worker still
+    alive, finalize sends whatever completed — never blocks the Qt thread."""
+    controller = make_controller(
+        [hw_frame(cpu_percent=30.0, ram_percent=40.0, disk_percent=50.0)]
+    )
+    controller._config.monitor.dev_roast_vision = True
+    controller._config.monitor.vision_api_key = "sk-test"
+    chat = controller._chat
+    controller.poll_monitor()
+    monkeypatch.setattr(
+        "frontend.proactive.get_foreground_window_title", lambda: "Code Editor"
+    )
+    monkeypatch.setattr(random, "uniform", lambda a, b: 0.0)
+
+    threads = []
+
+    def fake_thread(target=None, daemon=False, name=""):
+        t = FakeThread(target, daemon=daemon, name=name)
+        threads.append(t)
+        return t
+
+    monkeypatch.setattr("frontend.proactive.threading.Thread", fake_thread)
+    monkeypatch.setattr(
+        "frontend.proactive.collect_roast_vision_shots",
+        lambda monitor_cfg, window_s, deadline=None: [VisionResult(summary="仅此一张")],
+    )
+
+    controller.request_roast_now()
+    worker = threads[0]
+    controller._roast_timer.timeout.emit()  # window expired, worker alive → waiting
+    assert controller._roast_vision_waiting is True
+
+    # Deadline passes with the worker STILL alive → send the partial set.
+    worker.target()  # worker completed 1 shot before hanging on the rest
+    controller._roast_vision_deadline = 0.0  # deadline already passed
+    controller._roast_timer.timeout.emit()
+
+    assert len(chat.sent) == 1
+    assert "屏幕观察1：仅此一张" in chat.sent[0][0]
