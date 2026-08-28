@@ -68,6 +68,10 @@ class ChatInput(QWidget):
     BASE_HEIGHT = 42       # single row: input + send button
     EXPANDED_HEIGHT = 72   # two rows: + "roast now" button
     ROW_HEIGHT = 30        # height added per visible secondary row
+    NATURAL_WIDTH = 240    # natural bar width (min of the [240, 380] range)
+    MAX_WIDTH = 380
+    MIN_FIT_WIDTH = 120    # shrunk bar below this is unusable — hidden
+    FIT_MARGIN = 8         # side margins of a shrunk bar in a mini window
 
     def __init__(self, parent: Optional[QWidget] = None):
         super().__init__(parent)
@@ -75,8 +79,8 @@ class ChatInput(QWidget):
         self.setAttribute(Qt.WA_TranslucentBackground)
         self.setAttribute(Qt.WA_ShowWithoutActivating)
         self.setFixedHeight(self.BASE_HEIGHT)
-        self.setMinimumWidth(240)
-        self.setMaximumWidth(380)
+        self.setMinimumWidth(self.NATURAL_WIDTH)
+        self.setMaximumWidth(self.MAX_WIDTH)
 
         self._build_ui()
         self.hide()
@@ -271,6 +275,29 @@ class ChatInput(QWidget):
         self._proactive_btn.setEnabled(enabled)
         self._confirm_resize_btn.setEnabled(enabled)
         self._input.setStyleSheet(_input_stylesheet(enabled))
+
+    def fit_to_width(self, max_width: int) -> bool:
+        """Clamp the bar width so it fits inside a window of max_width.
+
+        Windows narrower than the natural bar width get a shrunk bar
+        (floor MIN_FIT_WIDTH) so the bar is not clipped by its parent;
+        below the floor no usable text field remains, so the bar must
+        stay hidden. Growing back to NATURAL_WIDTH or wider restores the
+        natural width. Returns True if the bar should be visible.
+
+        Args:
+            max_width: Window width the bar must fit inside.
+        """
+        if max_width >= self.NATURAL_WIDTH:
+            self.setMinimumWidth(self.NATURAL_WIDTH)
+            self.setMaximumWidth(self.MAX_WIDTH)
+            self.resize(self.NATURAL_WIDTH, self.height())
+            return True
+        fit_w = max_width - self.FIT_MARGIN
+        if fit_w < self.MIN_FIT_WIDTH:
+            return False
+        self.setFixedWidth(fit_w)
+        return True
 
     # ──────────────────────────────────────────
     # Paint

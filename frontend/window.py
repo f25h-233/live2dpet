@@ -441,12 +441,17 @@ class PetWindow(QMainWindow):
         self.chat_bubble.move(bubble_x, bubble_y)
         self.chat_bubble.raise_()
 
-        # Input: centered horizontally, near the bottom
-        input_w = self.chat_input.width()
-        input_x = (w - input_w) // 2
-        input_y = self.height() - self.chat_input.height() - 6
-        self.chat_input.move(input_x, input_y)
-        self.chat_input.raise_()
+        # Input: centered horizontally, near the bottom. Mini windows
+        # (narrower than the natural bar width) get a shrunk bar instead
+        # of a clipped one; too narrow to be usable → keep it hidden.
+        if self.chat_input.fit_to_width(w):
+            input_w = self.chat_input.width()
+            input_x = (w - input_w) // 2
+            input_y = self.height() - self.chat_input.height() - 6
+            self.chat_input.move(input_x, input_y)
+            self.chat_input.raise_()
+        else:
+            self.chat_input.hide()
 
         # Corner resize handle (free-resize mode): bottom-right
         self._resize_handle.move(
@@ -518,12 +523,14 @@ class PetWindow(QMainWindow):
             self.chat_bubble.append_text(text)
 
     def show_chat_input(self, focus: bool = True) -> None:
-        """Show the chat input bar (optionally focusing the text field)."""
+        """Show the input bar (clamped to fit mini windows)."""
+        self._position_overlays()
+        if not self.chat_input.isVisible():
+            return  # window too small for a usable input bar
         self.chat_input.show()
         self.chat_input.raise_()
         if focus:
             self.chat_input.focus_input()
-        self._position_overlays()
 
     def hide_chat_input(self) -> None:
         """Hide the chat input bar."""

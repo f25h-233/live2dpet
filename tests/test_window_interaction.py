@@ -76,3 +76,58 @@ def test_widget_click_only_fires_for_left_button(qapp):
 
     widget.mousePressEvent(_press_event(Qt.LeftButton))
     assert len(clicks) == 1
+
+
+# ──────────────────────────────────────────
+# Mini-window chat input width adaptation
+# ──────────────────────────────────────────
+
+
+def test_chat_input_fits_mini_window(qapp):
+    """A mini window must shrink the input bar to fit, not clip it."""
+    window = PetWindow(160, 200)
+    window._position_overlays()
+    window.chat_input.show()
+    window._position_overlays()
+
+    bar = window.chat_input
+    # The window is intentionally never shown in tests (OpenGL), so
+    # isVisible() is always False — isHidden() reflects the bar's own state.
+    assert not bar.isHidden()
+    assert bar.width() <= window.width()
+    assert bar.x() >= 0
+    assert bar.geometry().right() <= window.width()
+
+
+def test_chat_input_hidden_below_usable_floor(qapp):
+    """Near-MIN_PET_SIZE windows cannot fit a usable bar — it stays hidden."""
+    window = PetWindow(100, 140)
+    window.chat_input.show()
+    window._position_overlays()
+
+    assert window.chat_input.isHidden()
+
+
+def test_chat_input_restores_natural_width_after_growth(qapp):
+    """Growing the window back must restore the natural bar width."""
+    window = PetWindow(160, 200)
+    window._position_overlays()
+    window.chat_input.show()
+    window._position_overlays()
+    assert window.chat_input.width() < 240
+
+    window.resize(400, 300)
+    window._position_overlays()
+    assert window.chat_input.width() == 240
+
+
+def test_chat_input_fit_floor_boundary(qapp):
+    """Direct fit_to_width boundary: floor at 128px, natural at >=240."""
+    from frontend.chat_input import ChatInput
+
+    bar = ChatInput()
+    assert bar.fit_to_width(127) is False
+    assert bar.fit_to_width(128) is True
+    assert bar.width() == 120
+    assert bar.fit_to_width(400) is True
+    assert bar.width() == 240
