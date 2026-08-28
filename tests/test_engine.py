@@ -1,8 +1,16 @@
 """Tests for llm_backend.engine — LLMResponse parsing and engine factory."""
 
+import json
+
+import httpx
 import pytest
 
-from llm_backend.engine import LLMResponse, OpenAICompatibleEngine, get_engine
+from llm_backend.engine import (
+    LLMResponse,
+    OpenAICompatibleEngine,
+    StreamChunk,
+    get_engine,
+)
 from shared.config import LLMConfig
 
 
@@ -237,3 +245,158 @@ class TestEngineURLConstruction:
             model="test",
         )
         assert engine._chat_url == "http://localhost:11434/v1/chat/completions"
+
+
+# ──────────────────────────────────────────────
+# OpenAICompatibleEngine.chat / chat_stream — real HTTP via MockTransport
+# ──────────────────────────────────────────────
+
+
+def _engine_with_transport(handler, monkeypatch) -> OpenAICompatibleEngine:
+    """Engine whose per-request client goes through a MockTransport."""
+    engine = OpenAICompatibleEngine("http://localhost:11434/v1", "qwen2.5:7b")
+    monkeypatch.setattr(
+        engine,
+        "_new_client",
+        lambda: httpx.AsyncClient(transport=httpx.MockTransport(handler)),
+    )
+    return engine
+
+
+class TestEngineChat:
+    @pytest.mark.asyncio
+    async def test_chat_success_parses_content(self, monkeypatch):
+        captured = {}
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            captured["payload"] = json.loads(request.read().decode("utf-8"))
+            return httpx.Response(
+                200,
+                json={"choices": [{"message": {"content": '{"emotion": "happy", "reply": "你好！"}'}}]},
+            )
+
+        engine = _engine_with_transport(handler, monkeypatch)
+        result = await engine.chat(
+            [{"role": "user", "content": "hi"}], temperature=0.9, max_tokens=128
+        )
+
+        assert result.emotion == "happy"
+        assert result.reply == "你好！"
+        assert captured["payload"] == {
+            "model": "qwen2.5:7b",
+            "messages": [{"role": "user", "content": "hi"}],
+            "temperature": 0.9,
+            "max_tokens": 128,
+            "stream": False,
+        }
+
+    @pytest.mark.asyncio
+    async def test_chat_http_error_degrades(self, monkeypatch):
+        def handler(request):
+            return httpx.Response(500, text="boom")
+
+        engine = _engine_with_transport(handler, monkeypatch)
+        result = await engine.chat([{"role": "user", "content": "hi"}])
+
+        assert result.emotion == "neutral"
+        assert "迷糊" in result.reply
+
+    @pytest.mark.asyncio
+    async def test_chat_network_error_degrades(self, monkeypatch):
+        def handler(request):
+            raise httpx.ConnectError("connection refused")
+
+        engine = _engine_with_transport(handler, monkeypatch)
+        result = await engine.chat([{"role": "user", "content": "hi"}])
+
+        assert result.emotion == "neutral"
+        assert "连接" in result.reply
+
+
+class TestEngineChatStream:
+    SSE_TEXT_AND_STOP = (
+        'data: {"choices": [{"delta": {"content": "你"}}]}\n\n'
+        'data: {"choices": [{"delta": {"content": "好"}}]}\n\n'
+        'data: {"choices": [{"delta": {}, "finish_reason": "stop"}]}\n\n'
+        "data: [DONE]\n\n"
+    ).encode("utf-8")
+
+    @pytest.mark.asyncio
+    async def test_stream_yields_text_then_stop(self, monkeypatch):
+        engine = _engine_with_transport(
+            lambda request: httpx.Response(200, content=self.SSE_TEXT_AND_STOP),
+            monkeypatch,
+        )
+        chunks = [c async for c in engine.chat_stream([{"role": "user", "content": "hi"}])]
+
+        # terminal finish chunk has empty text — filter it out of the text list
+        assert [c.text for c in chunks if not c.finish_reason] == ["你", "好"]
+        assert chunks[-1].finish_reason == "stop"
+
+    @pytest.mark.asyncio
+    async def test_stream_done_line_marks_stop(self, monkeypatch):
+        sse = (
+            'data: {"choices": [{"delta": {"content": "hi"}}]}\n\n'
+            "data: [DONE]\n\n"
+        ).encode("utf-8")
+        engine = _engine_with_transport(lambda request: httpx.Response(200, content=sse), monkeypatch)
+
+        chunks = [c async for c in engine.chat_stream([{"role": "user", "content": "hi"}])]
+
+        assert [c.text for c in chunks if not c.finish_reason] == ["hi"]
+        assert chunks[-1].finish_reason == "stop"
+
+    @pytest.mark.asyncio
+    async def test_stream_skips_malformed_sse_line(self, monkeypatch):
+        sse = (
+            'data: {"choices": [{"delta": {"content": "a"}}]}\n\n'
+            "data: {not json\n\n"
+            'data: {"choices": [{"delta": {"content": "b"}}]}\n\n'
+            "data: [DONE]\n\n"
+        ).encode("utf-8")
+        engine = _engine_with_transport(lambda request: httpx.Response(200, content=sse), monkeypatch)
+
+        chunks = [c async for c in engine.chat_stream([{"role": "user", "content": "hi"}])]
+
+        assert [c.text for c in chunks if not c.finish_reason] == ["a", "b"]
+        assert chunks[-1].finish_reason == "stop"
+
+    @pytest.mark.asyncio
+    async def test_stream_http_error_yields_error_finish(self, monkeypatch):
+        engine = _engine_with_transport(lambda request: httpx.Response(503, text="down"), monkeypatch)
+
+        chunks = [c async for c in engine.chat_stream([{"role": "user", "content": "hi"}])]
+
+        assert chunks == [StreamChunk(finish_reason="error")]
+
+    @pytest.mark.asyncio
+    async def test_stream_client_closed_on_early_stop(self, monkeypatch):
+        """Generator closed early (consumer break) must still close the client."""
+        closed = []
+
+        class TrackingClient(httpx.AsyncClient):
+            async def aclose(self):
+                closed.append(1)
+                await super().aclose()
+
+        def handler(request):
+            return httpx.Response(
+                200,
+                content=(
+                    'data: {"choices": [{"delta": {"content": "x"}}]}\n\n'
+                    "data: [DONE]\n\n"
+                ).encode("utf-8"),
+            )
+
+        engine = OpenAICompatibleEngine("http://localhost:11434/v1", "qwen2.5:7b")
+        monkeypatch.setattr(
+            engine,
+            "_new_client",
+            lambda: TrackingClient(transport=httpx.MockTransport(handler)),
+        )
+
+        gen = engine.chat_stream([{"role": "user", "content": "hi"}])
+        first = await anext(gen)
+        assert first.text == "x"
+        await gen.aclose()
+        assert closed == [1]
