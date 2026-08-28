@@ -92,6 +92,7 @@ class PetTray:
         self._window = window
         self._app = app or QApplication.instance()
         self._tray_icon: Optional[QSystemTrayIcon] = None
+        self._menu: Optional[QMenu] = None
         self._show_action: Optional[QAction] = None
         self._settings_callback: Optional[callable] = None
 
@@ -113,24 +114,29 @@ class PetTray:
         # Tooltip
         self._tray_icon.setToolTip("Live2D Pet")
 
-        # Context menu
-        menu = QMenu()
+        # Context menu. Parented to the window and kept on self: a bare
+        # local QMenu would be garbage-collected when show() returns while
+        # the tray icon still points at it (setContextMenu takes no
+        # ownership) — hide/show cycles then leave a dangling menu.
+        self._menu = QMenu(self._window)
 
-        self._show_action = QAction("Hide" if self._window.isVisible() else "Show")
+        self._show_action = QAction(
+            "Hide" if self._window.isVisible() else "Show", self._menu
+        )
         self._show_action.triggered.connect(self._toggle_window)
-        menu.addAction(self._show_action)
+        self._menu.addAction(self._show_action)
 
-        settings_action = QAction("⚙ 设置 (Settings)")
+        settings_action = QAction("⚙ 设置 (Settings)", self._menu)
         settings_action.triggered.connect(self._on_settings)
-        menu.addAction(settings_action)
+        self._menu.addAction(settings_action)
 
-        menu.addSeparator()
+        self._menu.addSeparator()
 
-        exit_action = QAction("Exit")
+        exit_action = QAction("Exit", self._menu)
         exit_action.triggered.connect(self._quit_app)
-        menu.addAction(exit_action)
+        self._menu.addAction(exit_action)
 
-        self._tray_icon.setContextMenu(menu)
+        self._tray_icon.setContextMenu(self._menu)
 
         # Click to toggle
         self._tray_icon.activated.connect(self._on_activated)
@@ -143,7 +149,11 @@ class PetTray:
         if self._tray_icon is not None:
             self._tray_icon.hide()
             self._tray_icon = None
-            logger.info("System tray icon hidden")
+        if self._menu is not None:
+            self._menu.deleteLater()
+            self._menu = None
+        self._show_action = None
+        logger.info("System tray icon hidden")
 
     def update_show_action(self) -> None:
         """Update the Show/Hide menu text based on window visibility."""
