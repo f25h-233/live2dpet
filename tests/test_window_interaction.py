@@ -131,3 +131,20 @@ def test_chat_input_fit_floor_boundary(qapp):
     assert bar.width() == 120
     assert bar.fit_to_width(400) is True
     assert bar.width() == 240
+
+
+def test_show_chat_input_shows_on_normal_window(qapp):
+    """Clicking the pet must actually show the input bar (regression: the
+    isVisible() gate was always False because the bar starts hidden)."""
+    window = PetWindow(400, 400)
+    window.show_chat_input()
+
+    assert not window.chat_input.isHidden()
+
+
+def test_show_chat_input_stays_hidden_on_tiny_window(qapp):
+    """A ~100px pet cannot fit a usable bar — show_chat_input must not."""
+    window = PetWindow(100, 140)
+    window.show_chat_input()
+
+    assert window.chat_input.isHidden()

@@ -525,7 +525,7 @@ class PetWindow(QMainWindow):
     def show_chat_input(self, focus: bool = True) -> None:
         """Show the input bar (clamped to fit mini windows)."""
         self._position_overlays()
-        if not self.chat_input.isVisible():
+        if not self.chat_input.fit_to_width(self.width()):
             return  # window too small for a usable input bar
         self.chat_input.show()
         self.chat_input.raise_()
