@@ -53,7 +53,63 @@ from shared.config import load_config, save_config
 from shared.logging_config import setup_logging
 from shared.zmq_utils import HealthChecker, create_socket, get_context
 
-logger: Optional[logging.Logger] = None
+logger = logging.getLogger(__name__)
+
+
+def shutdown_frontend(
+    event_manager,
+    timers,
+    health,
+    audio_player,
+    sockets,
+    ctx,
+    proc_manager,
+) -> None:
+    """Graceful shutdown — stop every timer, checker, socket, and subprocess.
+
+    Module-level so the exact teardown order is unit-testable without
+    launching a Qt event loop; main() wires the real objects in.
+
+    Args:
+        event_manager: EventManager — stops the autonomous-behavior tick.
+        timers: Iterable of QTimer to stop (None entries tolerated — the
+                idle timer is conditional on config).
+        health: HealthChecker.
+        audio_player: AudioPlayer.
+        sockets: Iterable of zmq sockets to close.
+        ctx: zmq Context to terminate.
+        proc_manager: ProcessManager — stops all backend subprocesses.
+    """
+    logger.info("Shutting down frontend...")
+
+    event_manager.stop()
+    for timer in timers:
+        if timer is not None:
+            timer.stop()
+
+    # Stop health checker
+    health.stop()
+
+    # Stop audio player
+    audio_player.stop()
+
+    # Close ZMQ sockets
+    for sock in sockets:
+        try:
+            sock.close()
+        except Exception:
+            pass
+
+    # Terminate context
+    try:
+        ctx.term()
+    except Exception:
+        pass
+
+    # Stop backend processes
+    proc_manager.stop_all()
+
+    logger.info("Frontend stopped.")
 
 
 def main() -> None:
@@ -278,6 +334,7 @@ def main() -> None:
     # the single EventManager tick started above.
 
     # ── Idle motion timer ──
+    idle_timer = None
     if config.frontend.idle_motion_interval_s > 0:
         idle_timer = QTimer()
         idle_timer.timeout.connect(
@@ -292,36 +349,27 @@ def main() -> None:
     # ── Shutdown handler ──
     def on_quit():
         """Graceful shutdown: stop all sub-systems."""
-        logger.info("Shutting down frontend...")
-
-        event_manager.stop()
-        chat_poll_timer.stop()
-        stream_poll_timer.stop()
-        gsv_audio_timer.stop()
-
-        # Stop health checker
-        health.stop()
-
-        # Stop audio player
-        audio_player.stop()
-
-        # Close ZMQ sockets
-        for sock in [llm_socket, gsv_socket, gsv_audio_socket, monitor_socket, llm_stream_socket]:
-            try:
-                sock.close()
-            except Exception:
-                pass
-
-        # Terminate context
-        try:
-            ctx.term()
-        except Exception:
-            pass
-
-        # Stop backend processes
-        proc_manager.stop_all()
-
-        logger.info("Frontend stopped.")
+        shutdown_frontend(
+            event_manager,
+            timers=[
+                chat_poll_timer,
+                stream_poll_timer,
+                gsv_audio_timer,
+                idle_timer,
+                signal_timer,
+            ],
+            health=health,
+            audio_player=audio_player,
+            sockets=[
+                llm_socket,
+                gsv_socket,
+                gsv_audio_socket,
+                monitor_socket,
+                llm_stream_socket,
+            ],
+            ctx=ctx,
+            proc_manager=proc_manager,
+        )
 
     app.aboutToQuit.connect(on_quit)
 
