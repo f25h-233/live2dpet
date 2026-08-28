@@ -57,3 +57,30 @@ def test_fade_out_animates_visible_then_hides(qapp):
     assert not bubble.isVisible()
     assert bubble._opacity_effect.opacity() == 0.0
     assert bubble._visible is False
+
+
+def test_clear_hides_and_stops_auto_hide(qapp):
+    bubble = ChatBubble()
+    bubble.show_text("hello", emotion="happy")
+    assert bubble._auto_hide_timer.isActive()
+
+    bubble.clear()
+
+    # No more invisible click-swallowing widget left on screen.
+    assert not bubble.isVisible()
+    assert not bubble._auto_hide_timer.isActive()
+    assert bubble._text == ""
+    assert bubble.height() == 0
+
+
+def test_clear_interrupts_running_fade(qapp):
+    """clear() mid-fade must not leave an animation that later un-hides."""
+    bubble = ChatBubble()
+    bubble.show_text("hello", emotion="happy")
+    bubble.fade_out()
+    bubble.clear()
+
+    assert bubble._fade_anim is None
+    assert not bubble.isVisible()
+    assert bubble._visible is False
+    assert bubble._opacity_effect.opacity() == 0.0

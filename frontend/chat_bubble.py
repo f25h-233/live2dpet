@@ -140,10 +140,22 @@ class ChatBubble(QWidget):
         self._show_with_anim()
 
     def clear(self) -> None:
-        """Clear the bubble text."""
+        """Clear the bubble text and take it off the screen.
+
+        A cleared bubble must not linger as an invisible click-swallowing
+        widget: stop the auto-hide timer, cancel any running fade, reset
+        opacity and height, and hide.
+        """
+        self._auto_hide_timer.stop()
+        if self._fade_anim:
+            self._fade_anim.stop()
+            self._fade_anim = None
+        self._visible = False
         self._text = ""
         self._is_error = False
-        self.update()
+        self._opacity_effect.setOpacity(0.0)
+        self._recalc_height()
+        self.hide()
 
     def fade_out(self) -> None:
         """Animate opacity to 0 and hide (hide happens on animation finish)."""
