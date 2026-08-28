@@ -150,10 +150,28 @@ def test_load_model_releases_context_when_model_load_fails(qapp, tmp_path):
 
 def test_version_switch_releases_old_module(qapp, tmp_path):
     """v2 -> v3 switch must glRelease/dispose the OLD module before
-    initializing the new one (old GL state would otherwise leak)."""
+    initializing the new one (old GL state would otherwise leak), and the
+    new module's init must run with a CURRENT context."""
     widget = make_widget(tmp_path)
     mod_v2 = FakeLive2DModule()
     mod_v3 = FakeLive2DModule()
+    # Model the GL context state machine: makeCurrent sets it current,
+    # doneCurrent releases it — glInit requires a current context.
+    context_current = {"on": False}
+
+    def _make_current():
+        context_current["on"] = True
+
+    def _done_current():
+        context_current["on"] = False
+
+    def _checked_gl_init():
+        assert context_current["on"], "glInit requires a current GL context"
+        mod_v3.calls.append("glInit")
+
+    widget.makeCurrent.side_effect = _make_current
+    widget.doneCurrent.side_effect = _done_current
+    mod_v3.glInit = _checked_gl_init
     assert load_ok(widget, mod_v2, tmp_path, version="v2") is True
     assert load_ok(widget, mod_v3, tmp_path, version="v3") is True
     assert "glRelease" in mod_v2.calls

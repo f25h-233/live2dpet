@@ -295,6 +295,10 @@ class Live2DWidget(QOpenGLWidget):
                     # Switching Cubism versions — release the old module's
                     # GL resources before re-initializing with the new one.
                     self._release_live2d_module()
+                    # _release_live2d_module() releases the context
+                    # (doneCurrent) — re-acquire it for the new module's
+                    # init/glInit, which need a current context.
+                    self.makeCurrent()
                     live2d_mod.init()
                     live2d_mod.glInit()
                     self._live2d_initialized = True
