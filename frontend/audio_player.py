@@ -58,6 +58,11 @@ class AudioPlayer(QObject):
         # Stream lifecycle
         self._stream_ended: bool = False
         self._finished_emitted: bool = False
+        # True once the sink has been released (_cleanup). enqueue() drops
+        # chunks only after release — chunks that arrive while the stream
+        # is merely "ended" (play() called) are in-flight tail data and
+        # must still be played.
+        self._released: bool = False
 
         # Total accumulated PCM frames (for duration tracking)
         self._total_pcm_frames: int = 0
@@ -80,8 +85,10 @@ class AudioPlayer(QObject):
         # sink has been released, this is a late chunk. Replaying it would
         # spawn a fresh QAudioSink for a stale tail and _start_playback would
         # reset the finished-emitted flag → a second finished signal that
-        # dismisses the chat bubble early.
-        if self._stream_ended and not self._playing:
+        # dismisses the chat bubble early. Note: "stream ended but sink not
+        # yet released" is NOT late — those chunks are in flight (PUB/REP
+        # cross-socket delivery) and must still play.
+        if self._stream_ended and self._released:
             logger.debug("Dropping late audio chunk after stream ended")
             return
 
@@ -149,8 +156,10 @@ class AudioPlayer(QObject):
         Playback continues asynchronously; the sink auto-cleans
         once all buffered data has finished playing.
 
-        If the sink is already idle (e.g. all chunks played before
-        AudioEnd arrived), cleanup happens immediately.
+        The sink is deliberately kept open: AudioEnd and the audio chunks
+        travel on DIFFERENT sockets, so chunks can still be in flight when
+        it arrives. Cleaning up here (the old behavior when the sink was
+        idle) would make enqueue() drop that tail — 语尾截断.
         """
         self._stream_ended = True
         logger.info(
@@ -158,13 +167,20 @@ class AudioPlayer(QObject):
             f"(total: {self.total_duration_s:.2f}s)"
         )
 
-        # Never started → nothing to wait for
+        # Never started → nothing to clean up; a late first chunk must
+        # still be able to start playback.
         if not self._playing:
             return
 
-        # Sink already idle → clean up now
+        # Sink drained before AudioEnd arrived → restart it so it cycles
+        # through a fresh drain; the final IdleState fires finished and
+        # cleanup. In-flight tail chunks can still be written meanwhile.
         if self._sink is not None and self._sink.state() == QAudio.State.IdleState:
-            self._cleanup()
+            logger.debug(
+                "Audio sink idle at stream end — restarting to accept "
+                "in-flight tail chunks"
+            )
+            self._sink.start()
 
     def stop(self) -> None:
         """Stop playback immediately and release all audio resources."""
@@ -192,6 +208,7 @@ class AudioPlayer(QObject):
         # Reset the finished-emitted guard: a new playback session is starting,
         # so we want the finished signal to fire when this session completes.
         self._finished_emitted = False
+        self._released = False  # a fresh sink session accepts new chunks
 
         fmt = QAudioFormat()
         fmt.setSampleRate(self._sample_rate)
@@ -309,5 +326,6 @@ class AudioPlayer(QObject):
             self._device = None
 
         self._playing = False
+        self._released = True  # the sink is gone — any further chunk is stale
         self._fmt_initialized = False
         self._total_pcm_frames = 0

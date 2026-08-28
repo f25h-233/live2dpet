@@ -426,12 +426,17 @@ class ChatController:
                     f"{audio_end.total_duration_ms}ms total, "
                     f"format={audio_end.format}, sample_rate={audio_end.sample_rate}"
                 )
-                # Build combined WAV and start playback
+                # Drain BEFORE play(): chunks still in flight when AudioEnd
+                # arrived (PUB/REP cross-socket race) must reach the player
+                # while it is still open — the old order called play() first,
+                # whose idle-sink cleanup released the player, and the
+                # stream-ended guard then dropped the whole tail.
+                self._drain_audio_chunks()
                 self._audio_player.play()
                 self._pending_tts_request = False
                 self._tts_pending_since = 0.0
-                # Chunks can still be in flight on the PUB channel when
-                # AudioEnd arrives — drain once more so nothing is lost.
+                # Stragglers that landed while play() was processing — the
+                # player is still open, so they are written, not dropped.
                 self._drain_audio_chunks()
                 # A line queued while the previous TTS was pending can go
                 # now that the REQ socket is free.

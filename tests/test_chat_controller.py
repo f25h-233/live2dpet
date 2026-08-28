@@ -272,3 +272,70 @@ def test_tts_queue_cleared_on_gsv_restart(make_stack):
 
     controller.reset_for_restart("gsv")  # backend died — stale queue dropped
     assert controller._queued_tts is None
+
+
+class DelayedAudioSocket:
+    """Replaces the controller's audio SUB socket for the race test:
+    poll_gsv's FIRST drain (the header drain at the top of the tick) sees
+    nothing — the chunks are still in flight on their own TCP connection —
+    and the frames surface on the SECOND drain, i.e. exactly when AudioEnd
+    processing re-drains. Simulates the cross-socket delivery race
+    deterministically (inproc delivers synchronously, so the real race
+    window must be reproduced by injection timing)."""
+
+    def __init__(self, controller_end, peer_end, frames):
+        self._recv = controller_end
+        self._peer = peer_end
+        self._frames = list(frames)
+        self._calls = 0
+
+    def recv_multipart(self, flags=0):
+        self._calls += 1
+        if self._calls == 2 and self._frames:
+            for header, data in self._frames:
+                send_multipart(self._peer, header, data, flags=flags)
+        return self._recv.recv_multipart(flags=flags)
+
+
+def test_audio_end_drains_inflight_chunks_before_play(make_stack):
+    """Cross-socket race: chunks still in flight when AudioEnd arrives are
+    invisible to poll_gsv's header drain; they must reach the player BEFORE
+    play() marks the stream complete. The old code called play() first —
+    with a never-started/idle sink the stream-ended guard dropped the whole
+    tail → 语尾截断 / silent utterance."""
+    controller, peers, window, player, tts_a = _chat_done_round(make_stack, "第一句")
+
+    frames = [
+        (AudioChunkHeader(id=tts_a.id, seq=0, duration_ms=50), b"wav0"),
+        (AudioChunkHeader(id=tts_a.id, seq=1, duration_ms=50), b"wav1"),
+    ]
+    controller._gsv_audio_socket = DelayedAudioSocket(
+        controller._gsv_audio_socket, peers.audio, frames
+    )
+
+    send_json(
+        peers.gsv,
+        AudioEnd(id=tts_a.id, total_chunks=2, total_duration_ms=100),
+        flags=zmq.NOBLOCK,
+    )
+    controller.poll_gsv()
+
+    flow = [e for e in player.events if not e.startswith("reset")]
+    assert flow == ["enqueue:4", "enqueue:4", "play"]
+    assert not controller._pending_tts_request
+
+
+def test_stale_audio_chunks_are_dropped(make_stack):
+    controller, peers, window, player, tts_a = _chat_done_round(make_stack, "第一句")
+
+    send_multipart(
+        peers.audio, AudioChunkHeader(id="stale-id", seq=0, duration_ms=50), b"old",
+        flags=zmq.NOBLOCK,
+    )
+    controller.poll_gsv()
+
+    # Two resets: one from send_user_chat, one from _send_tts (both reset
+    # the player for the next session). No enqueue/play events → the stale
+    # chunk never reached the player.
+    assert player.events == ["reset", "reset"]
+    assert controller._pending_tts_request  # still awaiting AudioEnd
