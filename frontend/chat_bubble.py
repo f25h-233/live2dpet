@@ -146,9 +146,8 @@ class ChatBubble(QWidget):
         self.update()
 
     def fade_out(self) -> None:
-        """Animate opacity to 0 and hide."""
+        """Animate opacity to 0 and hide (hide happens on animation finish)."""
         self._fade_to(0.0, self.FADE_OUT_MS, self._on_fade_out_done)
-        self.hide()
 
     def dismiss_after_ms(self, delay_ms: int) -> None:
         """Override the auto-hide timer and dismiss after the given delay.
