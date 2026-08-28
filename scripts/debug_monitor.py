@@ -14,9 +14,9 @@ import argparse
 import logging
 import sys
 
-from shared.config import load_config
-
 sys.path.insert(0, ".")  # ensure project root importable when run as script
+
+from shared.config import load_config
 
 
 def main() -> None:

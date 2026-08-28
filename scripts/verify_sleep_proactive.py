@@ -22,6 +22,10 @@ import time
 import ctypes.wintypes
 from pathlib import Path
 
+sys.path.insert(0, ".")  # ensure project root importable when run as script
+
+from shared.config import load_config
+
 FRONTEND_LOG = Path(__file__).resolve().parent.parent / "logs" / "frontend.log"
 
 u32 = ctypes.windll.user32
@@ -110,11 +114,37 @@ def latest_state(lines):
     return "unknown"
 
 
+def read_timing() -> tuple[float, float]:
+    """Read the running app's wake-grace + proactive cadence from config.yaml.
+
+    The old hardcoded 18s wait false-FAILs whenever proactive_interval_s
+    differs from the default 3s — the grace expires, but the next proactive
+    tick is far away.
+    """
+    try:
+        cfg = load_config()
+        return (
+            cfg.monitor.proactive_wake_grace_s,
+            cfg.monitor.proactive_interval_s,
+        )
+    except Exception as e:
+        print(f"  (could not read config.yaml timing, using defaults: {e})")
+        return 10.0, 3.0
+
+
 # ── Scenario ─────────────────────────────────────────────────
 
-def main(depth=0):
+def main(depth=0, grace_s=10.0, interval_s=3.0):
     if depth > 3:
         print("FAIL: scenario retried too many times (pet keeps waking mid-window)")
+        return 1
+    if depth == 0:
+        grace_s, interval_s = read_timing()
+        print(f"  timing: wake_grace={grace_s:.0f}s, proactive_interval={interval_s:.0f}s")
+    if not FRONTEND_LOG.exists():
+        print(f"FAIL: log file not found: {FRONTEND_LOG}\n"
+              "Start the app (start_pet.bat) and let it run briefly before "
+              "running this verification.")
         return 1
     log = LogTail(FRONTEND_LOG)
     pet = find_pet()
@@ -178,7 +208,7 @@ def main(depth=0):
     #    every 3s — watch 12s for blocked ticks. If the pet naturally wakes
     #    mid-window the observation is inconclusive -> retry the scenario.
     retry = False
-    deadline = time.time() + 12
+    deadline = time.time() + interval_s * 4
     while time.time() < deadline:
         new = log.read_new()
         if has(new, "Proactive ChatRequest sent"):
@@ -195,7 +225,7 @@ def main(depth=0):
         print("RETRY: waiting for the next sleep episode...")
         return main(depth + 1)  # re-run the whole scenario (pet must re-sleep)
     if not failures:
-        print("PASS: no proactive sent during sleep (12s, several ticks blocked)")
+        print(f"PASS: no proactive sent during sleep ({interval_s * 4:.0f}s, several ticks blocked)")
 
     # 4. Click the pet -> startled wake (visual only; wake speech is off in
     #    the temp config, so no busy window).
@@ -216,19 +246,19 @@ def main(depth=0):
     #    the wake-grace window (proactive_wake_grace_s, default 10s) holds
     #    it so the pet is visibly awake before it speaks. Assert 8s of
     #    silence (well inside the 10s grace), then the fire.
-    deadline = time.time() + 8
+    deadline = time.time() + max(2.0, grace_s - 2.0)
     while time.time() < deadline:
         new = log.read_new()
         if has(new, "Proactive ChatRequest sent"):
             failures.append("proactive fired inside the wake grace window")
-            print(f"FAIL: proactive fired within 8s of waking (grace broken):\n{''.join(new)}")
+            print(f"FAIL: proactive fired within {max(2.0, grace_s - 2.0):.0f}s of waking (grace broken):\n{''.join(new)}")
             break
         time.sleep(0.3)
     else:
-        print("PASS: no proactive in the first 8s after wake (grace window holds)")
+        print(f"PASS: no proactive in the first {max(2.0, grace_s - 2.0):.0f}s after wake (grace window holds)")
 
     # 6. After the grace expires the pending edge must fire on the next tick.
-    deadline = time.time() + 18
+    deadline = time.time() + grace_s + interval_s + 3.0
     while time.time() < deadline:
         new = log.read_new()
         if has(new, "Proactive ChatRequest sent"):
@@ -237,7 +267,7 @@ def main(depth=0):
         time.sleep(0.3)
     else:
         failures.append("proactive did NOT fire after the wake grace")
-        print("FAIL: no 'Proactive ChatRequest sent' within 18s after wake")
+        print(f"FAIL: no 'Proactive ChatRequest sent' within {grace_s + interval_s + 3.0:.0f}s after wake")
 
     log.close()
     if minimized:
