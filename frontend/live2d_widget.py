@@ -178,6 +178,7 @@ class Live2DWidget(QOpenGLWidget):
 
     # ── frame timing ──
     FRAME_INTERVAL_MS = 16  # ~60 FPS
+    RENDER_ERROR_LOG_INTERVAL_S = 5.0  # full traceback at most this often
 
     # ── fallback rendering ──
     FALLBACK_COLOR = (0.2, 0.6, 1.0)  # blue-ish body
@@ -201,6 +202,10 @@ class Live2DWidget(QOpenGLWidget):
         self._timer = QTimer(self)
         self._timer.timeout.connect(self._animate)
         self._elapsed = 0.0  # seconds since widget created (for fallback animation)
+
+        # Render-error log throttle: a persistent GL error would otherwise
+        # log a full traceback every frame (~60/s) — disk + perf impact.
+        self._last_render_error_at = float("-inf")
 
         # Sleep state. Eye-closing strategy is decided once at sleep entry:
         #   "expression"  → model registers a sleep-ish expression (privileged
@@ -277,28 +282,29 @@ class Live2DWidget(QOpenGLWidget):
             # Cache model JSON data (used for v2 GetMotionGroups/GetExpressionIds fallback)
             self._model_json_data = _read_model_json(model_json_path)
 
-            # Ensure live2d is initialized with active GL context
-            if not self._live2d_initialized:
-                self.makeCurrent()
-                live2d_mod.init()
-                live2d_mod.glInit()
-                self._live2d_initialized = True
-                # Keep context current — model loading below needs it for
-                # framebuffer creation (glGenFramebuffers etc.)
-            elif self._live2d is not live2d_mod:
-                # Switching Cubism versions — re-init with the new module
-                self.makeCurrent()
-                live2d_mod.init()
-                live2d_mod.glInit()
-            else:
-                # Already initialized, but need context current for model load
-                self.makeCurrent()
+            # Ensure live2d is initialized with active GL context. The
+            # context is released in a finally so a mid-load failure can't
+            # leave it current (a leaked current context wedges later GL).
+            self.makeCurrent()
+            try:
+                if not self._live2d_initialized:
+                    live2d_mod.init()
+                    live2d_mod.glInit()
+                    self._live2d_initialized = True
+                elif self._live2d is not live2d_mod:
+                    # Switching Cubism versions — release the old module's
+                    # GL resources before re-initializing with the new one.
+                    self._release_live2d_module()
+                    live2d_mod.init()
+                    live2d_mod.glInit()
+                    self._live2d_initialized = True
+                # else: already initialized — context just needs to be
+                # current for the model load below (framebuffer creation).
 
-            model = live2d_mod.LAppModel()
-            model.LoadModelJson(str(model_path))
-
-            # Release GL context now that model is fully loaded
-            self.doneCurrent()
+                model = live2d_mod.LAppModel()
+                model.LoadModelJson(str(model_path))
+            finally:
+                self.doneCurrent()
 
             # Get canvas size from model (cap to reasonable desktop pet size)
             canvas_size = model.GetCanvasSizePixel()
@@ -719,7 +725,12 @@ class Live2DWidget(QOpenGLWidget):
                     self._model.SetParameterValue(param_id, 0.0, 1.0)
             self._model.Draw()
         except Exception as e:
-            logger.error(f"Live2D render error: {e}", exc_info=True)
+            now = time.monotonic()
+            if now - self._last_render_error_at >= self.RENDER_ERROR_LOG_INTERVAL_S:
+                logger.error(f"Live2D render error: {e}", exc_info=True)
+                self._last_render_error_at = now
+            else:
+                logger.debug(f"Live2D render error (throttled): {e}")
 
     # ──────────────────────────────────────────
     # Fallback rendering (no model loaded)
@@ -883,34 +894,54 @@ class Live2DWidget(QOpenGLWidget):
 
         v3 models need an explicit ``DestroyRenderer()`` call.
         v2 models are cleaned up by Python GC — just drop the reference.
+        The GL context is released in a finally so a cleanup failure can't
+        leave it current.
         """
         if self._model is not None:
             try:
                 self.makeCurrent()
                 if self._cubism_version == "v3":
                     self._model.DestroyRenderer()
-                self.doneCurrent()
             except Exception as e:
                 logger.warning(f"Error during model cleanup: {e}")
+            finally:
+                try:
+                    self.doneCurrent()
+                except Exception:
+                    pass
             self._model = None
             self._model_loaded = False
             self._model_path = None
             self._model_json_data = {}
             logger.info("Live2D model unloaded")
 
+    def _release_live2d_module(self) -> None:
+        """glRelease + dispose the active live2d module (context current).
+
+        Shared by closeEvent and the v2→v3 switch in load_model. Defensive
+        getattr: v3's C++ wrapper does not expose glRelease/dispose (only
+        v2 / v2cpp do). Safe to call repeatedly — no-ops when not initialized.
+        """
+        if not self._live2d_initialized or self._live2d is None:
+            return
+        try:
+            self.makeCurrent()
+            release = getattr(self._live2d, "glRelease", None)
+            if callable(release):
+                release()
+            dispose = getattr(self._live2d, "dispose", None)
+            if callable(dispose):
+                dispose()
+            self.doneCurrent()
+            self._live2d_initialized = False
+        except Exception as e:
+            logger.warning(f"Error during live2d cleanup: {e}")
+
     def closeEvent(self, event) -> None:
         """Clean up Live2D resources on widget close."""
         self._timer.stop()
         self._unload_model()
-        if self._live2d_initialized and self._live2d is not None:
-            try:
-                self.makeCurrent()
-                self._live2d.glRelease()
-                self._live2d.dispose()
-                self.doneCurrent()
-                self._live2d_initialized = False
-            except Exception as e:
-                logger.warning(f"Error during live2d cleanup: {e}")
+        self._release_live2d_module()
         self._live2d = None
         self._cubism_version = None
         super().closeEvent(event)
